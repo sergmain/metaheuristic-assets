@@ -489,6 +489,14 @@ touched. An update cannot be withdrawn from here.
   `bc0c196`).** The same answers, `production` `true`. `updateResult` (#515570) read in full: `sent` true,
   `savedQuestions` howfar, techstack, `success` true, `persisted` true, `errors` [], `readBackMismatches` [] (U3),
   `othersChanged` [] over every AppQuestions field (U4), `submittedAfter` true, `statusAfter` `submitted`.
+- **2026-11-28, E6, ExecContext #16135, both Tasks OK, synthetic - a second update of the same kind, answers `howfar` and
+  `techstack`.** `currentAnswers` (#600822): the form unchanged since E3 (`progress`, the same 13 keys), the application
+  `submitted` and `editable`; YC held E5's `howfar` byte for byte. `updatePatch` (#600823): none refused, `howfar`
+  differing, `techstack` already held; the input as in E4. Nothing sent (U2).
+- **2026-11-28, E7, ExecContext #16136, both Tasks OK, production.** `updateResult` (#600880) read in full: `sent` true,
+  `savedQuestions` howfar, `success` and `persisted` true, `errors` [], `readBackMismatches` [] (U3), `othersChanged` []
+  (U4), `submittedAfter` true, `statusAfter` `submitted`. Learned: a submitted application takes a second update of the
+  same kind, and the flow needs no change for it.
 
 ### 7. Experiments
 
@@ -499,6 +507,8 @@ touched. An update cannot be withdrawn from here.
 | E3 | the kind's page `/edit/progress` is the AppForm of that kind; read it and the application, no answers | E2, ExecContext #11492, and `apply-ByPkvzu_.js` | `vc-update-yc-1.0`, `production` null (payload `adbb33e`) | `form_context` reads the Inertia AppForm | BEATEN by E4 - ExecContext #11493: `progress`, 13 keys, submitted and editable, no refusal |
 | E4 | E3 with the founder's answers: every answer is a question of the kind's form, and the update input is computed against what YC holds | E3, ExecContext #11493 | `vc-update-yc-1.0`, `production` null | the answers fit the kind's form | CHAMPION - ExecContext #11494: none refused, 2 differing, the input as the page builds it; nothing sent |
 | E5 | production: the update submitted as the page's "Submit update" does, then read back | E4, ExecContext #11494 | `vc-update-yc-1.0`, `production` true | YC accepts the button's input without `applicantsAttributes` and keeps the changed answers in `app.questions` | CHAMPION - ExecContext #11495: `success` and `persisted` true, read back exactly, nothing else changed, still submitted |
+| E6 | a second update of the same kind, synthetic: the form and the held answers read again, the input computed | E5, ExecContext #11495 | `vc-update-yc-1.0`, `production` null | the kind's form is unchanged and still offered after one update | CHAMPION - ExecContext #16135: the same form, E5's text held, 1 differing; nothing sent |
+| E7 | production: the second update submitted, then read back | E6, ExecContext #16135 | `vc-update-yc-1.0`, `production` true | YC accepts another update of a kind already updated | CHAMPION - ExecContext #16136: `success` and `persisted` true, read back exactly, nothing else changed, still submitted |
 
 ### 8. Production readiness
 
