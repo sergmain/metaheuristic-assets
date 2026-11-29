@@ -497,6 +497,10 @@ touched. An update cannot be withdrawn from here.
   `savedQuestions` howfar, `success` and `persisted` true, `errors` [], `readBackMismatches` [] (U3), `othersChanged` []
   (U4), `submittedAfter` true, `statusAfter` `submitted`. Learned: a submitted application takes a second update of the
   same kind, and the flow needs no change for it.
+- **2026-11-28, E8 #16137 (synthetic) and E9 #16138 (production) - the founder's revert of E7: `howfar` back to E5's
+  text.** E8: YC held E7's text, 1 differing (`howfar`), nothing sent. E9 `updateResult` (#600992): `sent` true, `success`
+  and `persisted` true, `errors` [], `readBackMismatches` [], `othersChanged` [], `submittedAfter` true, `statusAfter`
+  `submitted`. An update is not withdrawn: a revert is one more update with the earlier text.
 
 ### 7. Experiments
 
@@ -509,6 +513,7 @@ touched. An update cannot be withdrawn from here.
 | E5 | production: the update submitted as the page's "Submit update" does, then read back | E4, ExecContext #11494 | `vc-update-yc-1.0`, `production` true | YC accepts the button's input without `applicantsAttributes` and keeps the changed answers in `app.questions` | CHAMPION - ExecContext #11495: `success` and `persisted` true, read back exactly, nothing else changed, still submitted |
 | E6 | a second update of the same kind, synthetic: the form and the held answers read again, the input computed | E5, ExecContext #11495 | `vc-update-yc-1.0`, `production` null | the kind's form is unchanged and still offered after one update | CHAMPION - ExecContext #16135: the same form, E5's text held, 1 differing; nothing sent |
 | E7 | production: the second update submitted, then read back | E6, ExecContext #16135 | `vc-update-yc-1.0`, `production` true | YC accepts another update of a kind already updated | CHAMPION - ExecContext #16136: `success` and `persisted` true, read back exactly, nothing else changed, still submitted |
+| E8, E9 | the revert of E7 - E5's text as a third update, synthetic then production | E7, ExecContext #16136 | `vc-update-yc-1.0`, `production` null, then true | - (E6 / E7 again) | CHAMPION - ExecContext #16138: E5's text read back exactly, nothing else changed, still submitted |
 
 ### 8. Production readiness
 
