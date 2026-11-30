@@ -28,7 +28,10 @@ FUNCTION_CODE = 'mh.asset.rg-req-prompt_1.0'
 DEFAULT_MAX_FILE_BYTES = 300_000
 
 # Each requirement after the first costs RG a committed snapshot, so the count is bounded.
-MAX_REQUIREMENTS = 5
+# 2026-11-30: no longer - a run's requirements are stored into ONE STAGE, sealed once, so the count costs no snapshot;
+# the prompt asks for at least one requirement and names no upper bound (a Derby RECOVERY got exactly 5 from files
+# defining hundreds of SQLSTATEs and properties). Was:
+# MAX_REQUIREMENTS = 5
 
 # mh.asset.call-cc's result channel: server mhcc, one tool.
 STORE_SERVER = 'mhcc'
@@ -95,7 +98,7 @@ def compose_prompt(description, path, content):
         + 'DOCUMENT>>>\n'
         '\n'
         'Answer contract - follow it exactly:\n'
-        '1. Produce between 1 and ' + str(MAX_REQUIREMENTS) + ' requirements.\n'
+        '1. Produce at least one requirement.\n'
         '2. The answer is ONE JSON array and nothing else. Each element is an object with exactly these keys:\n'
         '   "name"      - a short title, at most 80 characters\n'
         '   "content"   - the requirement itself, as one or more complete sentences of at least 3 words\n'

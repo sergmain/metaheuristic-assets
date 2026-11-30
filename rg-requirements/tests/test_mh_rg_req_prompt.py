@@ -81,6 +81,7 @@ def test_compose_prompt_carries_the_description_the_document_and_the_contract():
     assert 'Project: Requirements for java-based database Derby\n' in prompt
     assert 'Source document: C:\\derby\\BUILDING.html\n' in prompt
     assert '<<<DOCUMENT\n<h1>Building Derby</h1>\nDOCUMENT>>>\n' in prompt
-    assert 'between 1 and 5 requirements' in prompt
+    assert '1. Produce at least one requirement.\n' in prompt
+    assert 'between 1 and' not in prompt
     assert '"name"' in prompt and '"content"' in prompt and '"rationale"' in prompt
     assert 'mh_cc_store_result (server mhcc)' in prompt
