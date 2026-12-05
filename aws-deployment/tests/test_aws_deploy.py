@@ -1,6 +1,7 @@
 import pytest
 
-from aws_deploy import deploy_parameters, step_http_check, step_upload_artifact
+from aws_deploy import deploy_parameters, step_deploy_stack, step_http_check, step_upload_artifact, template_source
+from fakes import FakeCloudFormation, FakeSession
 
 LOG = []
 
@@ -105,3 +106,32 @@ def test_http_check_finds_the_task_ip_through_its_security_group():
                                              urlOutput='CheckUrlTemplate', ipFromOutput='TaskSecurityGroupId'),
                                    True, get=get, sleep=lambda s: None, ips=lambda session, sg: next(found))
     assert code == 0 and seen == ['http://198.51.100.9:8080/test-index'] and report['tries'] == 2
+
+
+TEMPLATE = 'AWSTemplateFormatVersion: "2010-09-09"\nResources: {}\n'
+
+
+def test_a_template_input_naming_a_file_is_read_and_its_path_kept(tmp_path):
+    template_file = tmp_path / '10-mh-single.yaml'
+    template_file.write_text(TEMPLATE, encoding='utf-8')
+    assert template_source(str(template_file) + '\n') == (TEMPLATE, str(template_file))
+
+
+def test_a_template_input_holding_the_text_is_used_as_it_is():
+    assert template_source(TEMPLATE) == (TEMPLATE, None)
+
+
+def test_a_template_input_naming_a_missing_template_file_is_refused(tmp_path):
+    with pytest.raises(ValueError, match='does not exist on this box'):
+        template_source(str(tmp_path / 'absent' / '10-mh-single.yaml'))
+
+
+def test_the_deploy_report_names_the_template_file_and_changes_nothing_when_synthetic(tmp_path):
+    template_file = tmp_path / '10-mh-single.yaml'
+    template_file.write_text(TEMPLATE, encoding='utf-8')
+    template, path = template_source(str(template_file))
+    cf = FakeCloudFormation(stack_name='mhdg-rg-dev-single')
+    report, code = step_deploy_stack(FakeSession(cf), ctx(stack='single', template=template, templateFile=path),
+                                     production=False)
+    assert code == 0 and report['templateFile'] == str(template_file)
+    assert report['result'] == 'synthetic - would create mhdg-rg-dev-single' and cf.writes == []

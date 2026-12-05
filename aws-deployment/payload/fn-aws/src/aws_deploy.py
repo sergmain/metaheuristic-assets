@@ -2,7 +2,9 @@
 #
 #   upload-artifact  a file on the Processor's box (input artifact-path) -> s3://<template bucket>/<prefix><name>,
 #                    skipped when the object there already has the same sha256
-#   deploy-stack     the template text (input template) as stack mhdg-rg-<deployment>-<meta stack>, through a change
+#   deploy-stack     the template (input template: the template text, or one line naming a template file on the
+#                    Processor's box - that file is read and its path goes into the report) as stack
+#                    mhdg-rg-<deployment>-<meta stack>, through a change
 #                    set with RoleARN = the CloudFormation service role; parameters: Deployment, the artifact's
 #                    bucket and key (meta parameters-from-artifact = "<BucketParam>,<KeyParam>"), and the JSON object
 #                    of input parameters if bound
@@ -32,6 +34,7 @@ STACK_WAIT = {'Delay': 15, 'MaxAttempts': 200}      # 50 min, under the .mhsc ti
 CAPABILITIES = ['CAPABILITY_NAMED_IAM']
 HTTP_ATTEMPT_SECONDS = 15
 HTTP_TIMEOUT_SECONDS = 10
+TEMPLATE_FILE_SUFFIXES = ('.yaml', '.yml', '.json', '.template')
 
 
 def stack_name(deployment, suffix):
@@ -94,13 +97,29 @@ def deploy_parameters(ctx, own_ip=own_public_ip):
     return params
 
 
+def template_source(value):
+    """(template text, template file path or None). The template input holds the template itself or - one line naming an
+    existing file - the path of the template on the Processor's box, which is then read. One line that names no file
+    but ends like a template file name is refused here rather than sent to CloudFormation as a template."""
+    candidate = (value or '').strip()
+    if candidate and '\n' not in candidate:
+        if os.path.isfile(candidate):
+            with open(candidate, 'r', encoding='utf-8') as f:
+                return f.read(), candidate
+        if candidate.lower().endswith(TEMPLATE_FILE_SUFFIXES):
+            raise ValueError('the template file ' + candidate + ' does not exist on this box')
+    return value or '', None
+
+
 def step_deploy_stack(session, ctx, production):
     cf = session.client('cloudformation')
     name = stack_name(ctx['deployment'], ctx['stack'])
     params = deploy_parameters(ctx)
     status, stack_id = stack_summary(cf, name)
-    report = {'stack': name, 'statusBefore': status, 'parameters': params,
-              'template': template_plan(cf, ctx['template'])}
+    report = {'stack': name, 'statusBefore': status, 'parameters': params}
+    if ctx.get('templateFile'):
+        report['templateFile'] = ctx['templateFile']
+    report['template'] = template_plan(cf, ctx['template'])
     log = ctx['log']
     if status == 'ROLLBACK_COMPLETE':
         if not production:
@@ -243,7 +262,8 @@ def run(task, credential):
         ctx.update(artifactPath=required('artifact-path'), templateBucket=required('template-bucket'),
                    artifactPrefix=meta_value(metas, 'artifact-prefix') or '')
     elif step == 'deploy-stack':
-        ctx.update(template=read_input(task, 'template') or '', parameters=optional_json('parameters'),
+        template, template_file = template_source(read_input(task, 'template'))
+        ctx.update(template=template, templateFile=template_file, parameters=optional_json('parameters'),
                    artifact=optional_json('artifact'),
                    parametersFromArtifact=meta_value(metas, 'parameters-from-artifact'),
                    autoCidrParameter=meta_value(metas, 'auto-cidr-parameter'))

@@ -5,7 +5,8 @@ DAHF flows that prepare an AWS account for the MHDG-RG stacks and, next, shut th
 Vault key.
 
 The CloudFormation templates are not here: they live in doc-processing-angular `assemble/cloud-formation/` and reach
-a flow as the text of an input Variable.
+a flow as the text of an input Variable, or - `aws_deploy` deploy-stack - as the path of the template file on the
+Processor's box (section C).
 
 ## Rules every Function here follows
 
@@ -91,3 +92,26 @@ write - the deploy role allows stack writes only with it.
 
 A stack in `DELETE_FAILED` is deleted once more; a stack busy with anything else (`*_IN_PROGRESS` other than a
 deletion) stops the step. A failing step ends the run before the summary - its own report is still in its output.
+
+## C. aws-deploy-mh-single-1.2 (`source-codes/`)
+
+Deploys `10-mh-single.yaml` as stack `mhdg-rg-<deployment>-single` - one MH dispatcher on Fargate with a public IP,
+one Aurora PostgreSQL Serverless v2 writer, no load balancer - and checks it. One Function,
+`mh.asset.aws-deploy-step_1.0` (Vault `AWS_DEPLOY_AUTH`), one Task per step, chosen by meta `step`; the summary node
+is `mh.asset.aws-shutdown-summary_1.0`. Stopped with `aws-shutdown-1.2`, which deletes `-single` first.
+
+| process | what it does when production | skips when |
+|---|---|---|
+| upload-jar | uploads the MH fat jar at `artifactPath` to the template bucket, `artifacts/<file name>`, sha256 as metadata | the object there has the same sha256 |
+| deploy-single | change set through `mh-cfn`; parameters Deployment, JarBucket/JarKey from upload-jar's report, AllowedCidr = this box's public IP /32; a ROLLBACK_COMPLETE stack is deleted and created again | the change set is empty |
+| check | GET `http://<task public IP>:8080/test-index` (IP of the in-use ENI carrying `TaskSecurityGroupId`) until 200, 900 s max | no stack output `CheckUrlTemplate` |
+| summary | one text from the three reports | never |
+
+**Inputs:** `region`, `deployment`, `deployRoleArn`, `cfnServiceRoleArn`, `templateBucket` (outputs of
+`mh-deploy-iam`), `artifactPath` (path of the jar on the Processor's box), `production?`.
+
+**The template is the Global Variable `aws_mh_single_template`, holding the PATH of `10-mh-single.yaml` on the
+Processor's box** (one line), not its text. deploy-stack reads that file when its template input is one line naming
+an existing file, and writes the path into its report as `templateFile`; a one-line value ending in
+`.yaml`/`.yml`/`.json`/`.template` that names no file is refused. A template change therefore needs no new upload -
+the next run reads the file as it is. Template text in the input still works as before.
