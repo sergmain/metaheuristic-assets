@@ -1,0 +1,41 @@
+// DSL for .mhsc/.mhscp is described in /mnt/shared/metaheuristic.wiki/p/source-code-dsl.md
+//
+// Prepares an AWS account for the mhdg-rg-* stacks: deploys the IAM template given in iamTemplate - the text of
+// doc-processing-angular assemble/cloud-formation/00-deploy-iam.yaml - as stack mh-deploy-iam, with the
+// administrator credential in Vault entry AWS_BOOTSTRAP_AUTH. The stack creates the deployer user (no console, no
+// access key), the deploy role, the CloudFormation service role and the template bucket.
+//
+// Its mode is the production input (DAHF): exactly true -> a change set is created, listed in the report, executed,
+// and the stack's outputs are reported; anything else (launch with JSON null) -> synthetic: the caller, the stack's
+// state and what the template declares are read, and nothing is created.
+//
+// Launch with mh_create_exec_context_with_variables: region, iamTemplate, production. Run it in a company whose
+// Vault - or the management company's, whose keys have priority - holds AWS_BOOTSTRAP_AUTH (aws-deployment/DETAILS.md).
+
+source "aws-prepare-env-1.0" {
+
+    variables {
+        <- region
+        <- iamTemplate
+        <- production?
+        -> prepareReport
+    }
+
+    prepare := mh.asset.aws-prepare-env_1.0 {
+        name "Deploy the IAM stack mh-deploy-iam that later deploys and shutdowns run as"
+        // Every name the Function reads or writes is bound here, never inside it.
+        meta stack-name = "mh-deploy-iam",
+             variable-for-region = "region",
+             variable-for-template = "iamTemplate",
+             variable-for-production = "production",
+             variable-for-report = "prepareReport"
+        <- region, iamTemplate, production?
+        -> prepareReport: ext=".json"
+        // An IAM stack takes a few minutes; the Function's own stack wait stops at 27.5 minutes, before this.
+        timeout 1800
+        // Every run must read the account as it is now.
+        cache off
+        // A credential that failed will fail again; a re-run reads the state and continues from it.
+        tries 1
+    }
+}

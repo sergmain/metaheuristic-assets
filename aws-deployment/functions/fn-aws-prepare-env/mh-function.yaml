@@ -1,0 +1,31 @@
+version: 3
+function:
+  # Prepares an AWS account for the mhdg-rg-* stacks: deploys the IAM template it is given (doc-processing-angular
+  # assemble/cloud-formation/00-deploy-iam.yaml) as one stack, with an administrator credential. Bootstrap only - the
+  # identities that template creates are what later deploys and shutdowns run as, so this Function cannot run as them,
+  # and its Vault entry is meant to be deleted once the account is prepared.
+  code: mh.asset.aws-prepare-env_1.0
+  type: mh.asset.aws-prepare-env
+  env: python-3
+  sourcing: git
+  # The payload is NOT packaged into this bundle - it is reached only through this block. HEAD, never a tag: the
+  # Dispatcher re-resolves the tip at every ExecContext creation and pins the sha into every Task of that run.
+  # Every Function of aws-deployment shares the payload directory; each names its own script.
+  git:
+    repo: https://github.com/sergmain/metaheuristic-assets.git
+    branch: master
+    commit: HEAD
+    path: aws-deployment/payload/fn-aws
+  targets:
+    mh-default:
+      src: src
+      file: aws_prepare_env.py
+  # An administrator credential of the target account: AccessKeyId:SecretAccessKey of an IAM user with
+  # AdministratorAccess (the root user's key is refused), or AccessKeyId:SecretAccessKey:SessionToken of temporary
+  # credentials. Handed to the Function over the Processor's loopback secret channel - never argv, env or disk.
+  api:
+    keyCode: AWS_BOOTSTRAP_AUTH
+  metas:
+    # 2: every variable is named by a process meta, and task.metas, task.checkCode and task.secretPort exist only
+    # in params version 2.
+    - mh.task-params-version: 2

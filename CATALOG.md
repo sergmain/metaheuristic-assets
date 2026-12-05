@@ -1,5 +1,6 @@
 | workflow | bundle dir | description |
 |---|---|---|
+| aws-prepare-env-1.0 | aws-deployment | Prepares an AWS account for the MHDG-RG stacks: deploys the IAM template it is given (doc-processing-angular 00-deploy-iam.yaml) as stack mh-deploy-iam - deployer user, deploy role, CloudFormation service role, template bucket - with a temporary administrator credential (vault key AWS_BOOTSTRAP_AUTH). Reads first and acts only on what is not done; changes the account only when its production input is exactly true. |
 | mh-call-cc-1.0 | call-cc | Runs the Claude Code CLI on a prompt taken from a Variable and returns CC's answer verbatim in a Variable. Builds no prompt and parses no answer - the model step inside a larger workflow. |
 | mh-dir-batcher-1.3 | dir-batcher | Scans a source-code directory, cuts the list of files worth deriving requirements from into fixed-size batches, and stores each batch as a meta-storage record - a work queue for a requirements pass. |
 | mh-rg-temp-project-1.1 | rg-temp-project | Creates a fresh, empty RG project with a random TMP code through the RG REST API (vault key RG_API_AUTH) and reports the code. Optionally sets its description, an RG genesis pipeline and readiness. |
