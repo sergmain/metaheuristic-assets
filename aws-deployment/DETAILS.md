@@ -115,3 +115,9 @@ Processor's box** (one line), not its text. deploy-stack reads that file when it
 an existing file, and writes the path into its report as `templateFile`; a one-line value ending in
 `.yaml`/`.yml`/`.json`/`.template` that names no file is refused. A template change therefore needs no new upload -
 the next run reads the file as it is. Template text in the input still works as before.
+
+**The AWS account must be on the paid plan.** On a free-plan account RDS creates an Aurora cluster only with
+express configuration; the first production run (2026-12-04, EC #16289) failed on `DbCluster` with "To use Aurora
+clusters with free plan accounts you need to set WithExpressConfiguration. To remove all limitations, upgrade your
+account plan." and the stack rolled back to ROLLBACK_COMPLETE (no cluster, no snapshot). The next run deletes such a
+stack and creates it again by itself.
