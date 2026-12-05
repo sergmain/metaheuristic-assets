@@ -1,0 +1,272 @@
+// DSL for .mhsc/.mhscp is described in /mnt/shared/metaheuristic.wiki/p/source-code-dsl.md
+//
+// Shuts down the MHDG-RG deployment named by the deployment input so that it stops costing anything (plan 073):
+// deletes every stack of the deployment - storage included, unlike aws-shutdown-1.x ("stopping") - then purges what
+// their DeletionPolicy left (buckets, log groups, cluster snapshots; KMS keys scheduled for deletion, 7 days), sweeps
+// the account for billable resources and checks that nothing of the deployment is left. An evidence bucket under
+// unexpired COMPLIANCE retention cannot be deleted by anyone: it and its stack's KMS key are reported as the residual
+// charge. Billable resources that are not the deployment's (the template bucket of mh-deploy-iam, ...) are reported,
+// never deleted. Data is destroyed - evidence (GOVERNANCE), final snapshot, logs: that is this flow's purpose.
+//
+// Every step reads the account first and acts only on what is not done yet, so a repeated run continues from where the
+// account is. Its mode is the production input (DAHF): exactly true -> the account is changed; anything else (launch
+// with JSON null) -> synthetic: every step reads and reports what it would do.
+//
+// The steps run as the deploy role (deployRoleArn), assumed with the Vault entry AWS_DEPLOY_AUTH; every stack write
+// passes cfnServiceRoleArn as RoleARN. purge-leftovers and billing-sweep need the permissions 00-deploy-iam.yaml gained
+// for plan 073; with an older mh-deploy-iam they report AccessDenied per resource kind.
+//
+// Launch with mh_create_exec_context_with_variables: region, deployment, deployRoleArn, cfnServiceRoleArn, production.
+
+source "aws-shutdown-zero-spend-1.0" {
+
+    variables {
+        <- region
+        <- deployment
+        <- deployRoleArn
+        <- cfnServiceRoleArn
+        <- production?
+        -> shutdownPlan
+        -> uiBucketReport
+        -> singleStackReport
+        -> uiStackReport
+        -> serviceStackReport
+        -> dbProtectionReport
+        -> databaseStackReport
+        -> networkStackReport
+        -> storageStackReport
+        -> purgeReport
+        -> sweepReport
+        -> shutdownReport
+        -> shutdownSummary
+    }
+
+    plan := mh.asset.aws-shutdown-step_1.0 {
+        name "Read what would be deleted and what the deletions would leave"
+        meta step = "plan",
+             scope = "zero-spend",
+             variable-for-region = "region",
+             variable-for-deployment = "deployment",
+             variable-for-deploy-role-arn = "deployRoleArn",
+             variable-for-cfn-role-arn = "cfnServiceRoleArn",
+             variable-for-production = "production",
+             variable-for-report = "shutdownPlan"
+        <- region, deployment, deployRoleArn, cfnServiceRoleArn, production?
+        -> shutdownPlan: ext=".json"
+        timeout 600
+        // Every run must read the account as it is now.
+        cache off
+        tries 1
+    }
+
+    empty-ui-bucket := mh.asset.aws-shutdown-step_1.0 {
+        name "Empty the UI bucket - CloudFormation does not delete a bucket with objects"
+        meta step = "empty-ui-bucket",
+             scope = "zero-spend",
+             variable-for-region = "region",
+             variable-for-deployment = "deployment",
+             variable-for-deploy-role-arn = "deployRoleArn",
+             variable-for-cfn-role-arn = "cfnServiceRoleArn",
+             variable-for-production = "production",
+             variable-for-report = "uiBucketReport"
+        <- region, deployment, deployRoleArn, cfnServiceRoleArn, production?
+        -> uiBucketReport: ext=".json"
+        timeout 1800
+        cache off
+        tries 1
+    }
+
+    delete-single := mh.asset.aws-shutdown-step_1.0 {
+        name "Delete stack single (10-mh-single.yaml)"
+        meta step = "delete-stack",
+             stack = "single",
+             scope = "zero-spend",
+             variable-for-region = "region",
+             variable-for-deployment = "deployment",
+             variable-for-deploy-role-arn = "deployRoleArn",
+             variable-for-cfn-role-arn = "cfnServiceRoleArn",
+             variable-for-production = "production",
+             variable-for-report = "singleStackReport"
+        <- region, deployment, deployRoleArn, cfnServiceRoleArn, production?
+        -> singleStackReport: ext=".json"
+        timeout 3600
+        cache off
+        tries 1
+    }
+
+    delete-ui := mh.asset.aws-shutdown-step_1.0 {
+        name "Delete stack ui"
+        meta step = "delete-stack",
+             stack = "ui",
+             scope = "zero-spend",
+             variable-for-region = "region",
+             variable-for-deployment = "deployment",
+             variable-for-deploy-role-arn = "deployRoleArn",
+             variable-for-cfn-role-arn = "cfnServiceRoleArn",
+             variable-for-production = "production",
+             variable-for-report = "uiStackReport"
+        <- region, deployment, deployRoleArn, cfnServiceRoleArn, production?
+        -> uiStackReport: ext=".json"
+        timeout 3600
+        cache off
+        tries 1
+    }
+
+    delete-service := mh.asset.aws-shutdown-step_1.0 {
+        name "Delete stack service"
+        meta step = "delete-stack",
+             stack = "service",
+             scope = "zero-spend",
+             variable-for-region = "region",
+             variable-for-deployment = "deployment",
+             variable-for-deploy-role-arn = "deployRoleArn",
+             variable-for-cfn-role-arn = "cfnServiceRoleArn",
+             variable-for-production = "production",
+             variable-for-report = "serviceStackReport"
+        <- region, deployment, deployRoleArn, cfnServiceRoleArn, production?
+        -> serviceStackReport: ext=".json"
+        timeout 3600
+        cache off
+        tries 1
+    }
+
+    db-protection-off := mh.asset.aws-shutdown-step_1.0 {
+        name "Turn DeletionProtection off on the database stack"
+        meta step = "db-protection-off",
+             scope = "zero-spend",
+             variable-for-region = "region",
+             variable-for-deployment = "deployment",
+             variable-for-deploy-role-arn = "deployRoleArn",
+             variable-for-cfn-role-arn = "cfnServiceRoleArn",
+             variable-for-production = "production",
+             variable-for-report = "dbProtectionReport"
+        <- region, deployment, deployRoleArn, cfnServiceRoleArn, production?
+        -> dbProtectionReport: ext=".json"
+        timeout 3600
+        cache off
+        tries 1
+    }
+
+    delete-database := mh.asset.aws-shutdown-step_1.0 {
+        name "Delete stack database - the cluster leaves its final snapshot, purged below"
+        meta step = "delete-stack",
+             stack = "database",
+             scope = "zero-spend",
+             variable-for-region = "region",
+             variable-for-deployment = "deployment",
+             variable-for-deploy-role-arn = "deployRoleArn",
+             variable-for-cfn-role-arn = "cfnServiceRoleArn",
+             variable-for-production = "production",
+             variable-for-report = "databaseStackReport"
+        <- region, deployment, deployRoleArn, cfnServiceRoleArn, production?
+        -> databaseStackReport: ext=".json"
+        timeout 3600
+        cache off
+        tries 1
+    }
+
+    delete-network := mh.asset.aws-shutdown-step_1.0 {
+        name "Delete stack network"
+        meta step = "delete-stack",
+             stack = "network",
+             scope = "zero-spend",
+             variable-for-region = "region",
+             variable-for-deployment = "deployment",
+             variable-for-deploy-role-arn = "deployRoleArn",
+             variable-for-cfn-role-arn = "cfnServiceRoleArn",
+             variable-for-production = "production",
+             variable-for-report = "networkStackReport"
+        <- region, deployment, deployRoleArn, cfnServiceRoleArn, production?
+        -> networkStackReport: ext=".json"
+        timeout 3600
+        cache off
+        tries 1
+    }
+
+    delete-storage := mh.asset.aws-shutdown-step_1.0 {
+        name "Delete stack storage - its bucket and KMS key are left (Retain), purged below"
+        meta step = "delete-stack",
+             stack = "storage",
+             scope = "zero-spend",
+             variable-for-region = "region",
+             variable-for-deployment = "deployment",
+             variable-for-deploy-role-arn = "deployRoleArn",
+             variable-for-cfn-role-arn = "cfnServiceRoleArn",
+             variable-for-production = "production",
+             variable-for-report = "storageStackReport"
+        <- region, deployment, deployRoleArn, cfnServiceRoleArn, production?
+        -> storageStackReport: ext=".json"
+        timeout 3600
+        cache off
+        tries 1
+    }
+
+    purge-leftovers := mh.asset.aws-shutdown-step_1.0 {
+        name "Purge what the deleted stacks left - buckets, log groups, snapshots, then KMS keys"
+        meta step = "purge-leftovers",
+             scope = "zero-spend",
+             variable-for-region = "region",
+             variable-for-deployment = "deployment",
+             variable-for-deploy-role-arn = "deployRoleArn",
+             variable-for-cfn-role-arn = "cfnServiceRoleArn",
+             variable-for-production = "production",
+             variable-for-plan = "shutdownPlan",
+             variable-for-report = "purgeReport"
+        <- region, deployment, deployRoleArn, cfnServiceRoleArn, production?, shutdownPlan
+        -> purgeReport: ext=".json"
+        timeout 3600
+        cache off
+        tries 1
+    }
+
+    billing-sweep := mh.asset.aws-shutdown-step_1.0 {
+        name "Read every billable resource of the account and the cost of the last days"
+        meta step = "billing-sweep",
+             scope = "zero-spend",
+             variable-for-region = "region",
+             variable-for-deployment = "deployment",
+             variable-for-deploy-role-arn = "deployRoleArn",
+             variable-for-cfn-role-arn = "cfnServiceRoleArn",
+             variable-for-production = "production",
+             variable-for-report = "sweepReport"
+        <- region, deployment, deployRoleArn, cfnServiceRoleArn, production?
+        -> sweepReport: ext=".json"
+        timeout 900
+        cache off
+        tries 1
+    }
+
+    verify := mh.asset.aws-shutdown-step_1.0 {
+        name "Check that nothing of the deployment is left but the COMPLIANCE residual"
+        meta step = "verify",
+             scope = "zero-spend",
+             variable-for-region = "region",
+             variable-for-deployment = "deployment",
+             variable-for-deploy-role-arn = "deployRoleArn",
+             variable-for-cfn-role-arn = "cfnServiceRoleArn",
+             variable-for-production = "production",
+             variable-for-plan = "shutdownPlan",
+             variable-for-purge = "purgeReport",
+             variable-for-sweep = "sweepReport",
+             variable-for-report = "shutdownReport"
+        <- region, deployment, deployRoleArn, cfnServiceRoleArn, production?, shutdownPlan, purgeReport, sweepReport
+        -> shutdownReport: ext=".json"
+        timeout 600
+        cache off
+        tries 1
+    }
+
+    summary := mh.asset.aws-shutdown-summary_1.0 {
+        name "Aggregate the step reports into one text summary, with what still charges"
+        // In run order: the summary lists them as they are named here.
+        meta title = "AWS shutdown - zero spend",
+             report-variables = "shutdownPlan, uiBucketReport, singleStackReport, uiStackReport, serviceStackReport, dbProtectionReport, databaseStackReport, networkStackReport, storageStackReport, purgeReport, sweepReport, shutdownReport",
+             variable-for-summary = "shutdownSummary"
+        <- shutdownPlan, uiBucketReport, singleStackReport, uiStackReport, serviceStackReport, dbProtectionReport,
+           databaseStackReport, networkStackReport, storageStackReport, purgeReport, sweepReport, shutdownReport
+        -> shutdownSummary: ext=".txt"
+        timeout 120
+        cache off
+        tries 1
+    }
+}

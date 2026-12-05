@@ -28,7 +28,9 @@ def _details(report):
         for s in report.get('stacks', []):
             lines.append('    ' + s['name'] + ': ' + str(s['status']) + ' -> ' + s['action'])
             for k in s.get('kept', []):
-                lines.append('        leaves ' + k['logicalId'] + ' (' + k['type'] + ', ' + k['policy'] + ')')
+                lines.append('        leaves ' + k['logicalId'] + ' (' + k['type'] + ', ' + k['policy'] + ')'
+                             + (', Object Lock ' + str(k['objectLock']) + ', ' + str(k.get('objectVersions')) + ' version(s)'
+                                if 'objectLock' in k else ''))
         if report.get('uiBucket'):
             lines.append('    ui bucket ' + report['uiBucket']['bucket'] + ': '
                          + str(report['uiBucket']['objectVersions']) + ' object version(s)')
@@ -40,7 +42,25 @@ def _details(report):
         lines.append('    ' + key + ' = ' + str(value))
     for f in report.get('failures') or []:
         lines.append('    FAILED ' + str(f.get('logicalId')) + ' ' + str(f.get('status')) + ': ' + str(f.get('reason')))
+    if step == 'purge-leftovers':
+        for i in report.get('items', []):
+            lines.append('    ' + str(i.get('stack')) + '/' + str(i.get('logicalId')) + ' (' + str(i.get('type')) + ' '
+                         + str(i.get('physicalId')) + '): ' + str(i.get('result')))
+    if step == 'billing-sweep':
+        for b in report.get('deployment', []):
+            lines.append('    OF THE DEPLOYMENT, still billable: ' + b['type'] + ' ' + str(b['id']))
+        for b in report.get('other', []):
+            lines.append('    still charging, not the deployment\'s: ' + b['type'] + ' ' + str(b['id'])
+                         + (' (' + str(b['name']) + ')' if b.get('name') else ''))
+        for u in report.get('unreadable', []):
+            lines.append('    not readable: ' + u['what'] + ' (' + u['error'] + ')')
+        for d in report.get('cost') or []:
+            lines.append('    cost ' + d['date'] + ': ' + str(d['amount']) + ' ' + d['unit'])
     if step == 'verify':
+        for x in report.get('unresolved', []):
+            lines.append('    STILL THERE ' + x)
+        for x in report.get('billable', []):
+            lines.append('    STILL BILLABLE ' + x)
         for s in report.get('stacks', []):
             for k in s.get('leftovers', []):
                 lines.append('    left behind ' + s['name'] + '/' + k['logicalId'] + ' (' + k['type'] + '): ' + k['state'])

@@ -37,6 +37,10 @@ class Account:
         self.kms_keys = {}
         self.log_groups = set()
         self.snapshots = {}   # cluster id -> [snapshot ids]
+        self.markers = {}     # bucket name -> list of delete markers {'Key', 'VersionId'}
+        self.locks = {}       # bucket name -> default retention mode ('GOVERNANCE' | 'COMPLIANCE' | None = enabled, no rule)
+        self.retention = {}   # (bucket, key, version id) -> (mode, retain-until datetime)
+        self.now = None       # what 'now' is for retention checks
         self.writes = []
 
     def add_stack(self, name, status='CREATE_COMPLETE', template='Resources: {}', resources=None, outputs=None,
@@ -119,17 +123,49 @@ class FakeS3:
 
     def get_paginator(self, name):
         assert name == 'list_object_versions'
-        return Pages(lambda **kw: [{'Versions': list(self.a.buckets[kw['Bucket']]), 'DeleteMarkers': []}])
+        return Pages(lambda **kw: [{'Versions': list(self.a.buckets[kw['Bucket']]),
+                                    'DeleteMarkers': list(self.a.markers.get(kw['Bucket'], []))}])
 
-    def delete_objects(self, Bucket, Delete):
-        self.a.writes.append(('delete_objects', Bucket, len(Delete['Objects'])))
-        gone = {(o['Key'], o['VersionId']) for o in Delete['Objects']}
+    def delete_objects(self, Bucket, Delete, BypassGovernanceRetention=False):
+        """As S3 does it: a version under unexpired retention stays and comes back as an error - COMPLIANCE always,
+        GOVERNANCE unless the request bypasses it."""
+        self.a.writes.append(('delete_objects', Bucket, len(Delete['Objects']), BypassGovernanceRetention))
+        errors, gone = [], set()
+        for o in Delete['Objects']:
+            mode, until = self.a.retention.get((Bucket, o['Key'], o['VersionId']), (None, None))
+            if until is not None and until > self.a.now and (mode == 'COMPLIANCE' or not BypassGovernanceRetention):
+                errors.append({'Key': o['Key'], 'VersionId': o['VersionId'], 'Code': 'AccessDenied'})
+            else:
+                gone.add((o['Key'], o['VersionId']))
         self.a.buckets[Bucket] = [o for o in self.a.buckets[Bucket] if (o['Key'], o['VersionId']) not in gone]
-        return {}
+        self.a.markers[Bucket] = [o for o in self.a.markers.get(Bucket, []) if (o['Key'], o['VersionId']) not in gone]
+        return {'Errors': errors} if errors else {}
+
+    def delete_bucket(self, Bucket):
+        self.a.writes.append(('delete_bucket', Bucket))
+        if self.a.buckets[Bucket] or self.a.markers.get(Bucket):
+            raise ClientError({'Error': {'Code': 'BucketNotEmpty', 'Message': 'not empty'}}, 'DeleteBucket')
+        del self.a.buckets[Bucket]
 
     def head_bucket(self, Bucket):
         if Bucket not in self.a.buckets:
             raise not_found('HeadBucket')
+
+    def get_object_lock_configuration(self, Bucket):
+        if Bucket not in self.a.locks:
+            raise ClientError({'Error': {'Code': 'ObjectLockConfigurationNotFoundError', 'Message': 'none'}},
+                              'GetObjectLockConfiguration')
+        mode = self.a.locks[Bucket]
+        cfg = {'ObjectLockEnabled': 'Enabled'}
+        if mode:
+            cfg['Rule'] = {'DefaultRetention': {'Mode': mode, 'Days': 30}}
+        return {'ObjectLockConfiguration': cfg}
+
+    def get_object_retention(self, Bucket, Key, VersionId):
+        found = self.a.retention.get((Bucket, Key, VersionId))
+        if found is None:
+            raise ClientError({'Error': {'Code': 'NoSuchObjectLockConfiguration', 'Message': 'none'}}, 'GetObjectRetention')
+        return {'Retention': {'Mode': found[0], 'RetainUntilDate': found[1]}}
 
 
 class FakeKms:
@@ -141,6 +177,10 @@ class FakeKms:
             raise ClientError({'Error': {'Code': 'NotFoundException', 'Message': 'no key'}}, 'DescribeKey')
         return {'KeyMetadata': {'KeyState': self.a.kms_keys[KeyId]}}
 
+    def schedule_key_deletion(self, KeyId, PendingWindowInDays):
+        self.a.writes.append(('schedule_key_deletion', KeyId, PendingWindowInDays))
+        self.a.kms_keys[KeyId] = 'PendingDeletion'
+
 
 class FakeLogs:
     def __init__(self, account):
@@ -149,14 +189,29 @@ class FakeLogs:
     def describe_log_groups(self, logGroupNamePrefix):
         return {'logGroups': [{'logGroupName': g} for g in self.a.log_groups if g.startswith(logGroupNamePrefix)]}
 
+    def delete_log_group(self, logGroupName):
+        self.a.writes.append(('delete_log_group', logGroupName))
+        self.a.log_groups.discard(logGroupName)
+
 
 class FakeRds:
     def __init__(self, account):
         self.a = account
 
-    def describe_db_cluster_snapshots(self, DBClusterIdentifier):
-        return {'DBClusterSnapshots': [{'DBClusterSnapshotIdentifier': s}
+    def describe_db_cluster_snapshots(self, DBClusterIdentifier=None, DBClusterSnapshotIdentifier=None):
+        if DBClusterSnapshotIdentifier is not None:
+            hits = [s for ids in self.a.snapshots.values() for s in ids if s == DBClusterSnapshotIdentifier]
+            if not hits:
+                raise ClientError({'Error': {'Code': 'DBClusterSnapshotNotFoundFault', 'Message': 'none'}},
+                                  'DescribeDBClusterSnapshots')
+            return {'DBClusterSnapshots': [{'DBClusterSnapshotIdentifier': s, 'SnapshotType': 'manual'} for s in hits]}
+        return {'DBClusterSnapshots': [{'DBClusterSnapshotIdentifier': s, 'SnapshotType': 'manual'}
                                        for s in self.a.snapshots.get(DBClusterIdentifier, [])]}
+
+    def delete_db_cluster_snapshot(self, DBClusterSnapshotIdentifier):
+        self.a.writes.append(('delete_db_cluster_snapshot', DBClusterSnapshotIdentifier))
+        for cluster, ids in self.a.snapshots.items():
+            self.a.snapshots[cluster] = [s for s in ids if s != DBClusterSnapshotIdentifier]
 
 
 class FakeTagging:

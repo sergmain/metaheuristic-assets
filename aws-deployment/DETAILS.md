@@ -93,6 +93,37 @@ write - the deploy role allows stack writes only with it.
 A stack in `DELETE_FAILED` is deleted once more; a stack busy with anything else (`*_IN_PROGRESS` other than a
 deletion) stops the step. A failing step ends the run before the summary - its own report is still in its output.
 
+## B2. aws-shutdown-zero-spend-1.0 (`source-codes/`) - zero spend (plan 073)
+
+aws-shutdown-1.x stops a deployment and keeps paying for what the stacks' DeletionPolicy leaves (evidence bucket and
+its KMS key, database KMS key, final cluster snapshot, dispatcher log group). This flow stops every charge: the same
+Function with process meta `scope = "zero-spend"` deletes stack `storage` too and runs three more steps.
+
+| process | what it does when production | skips when |
+|---|---|---|
+| plan | as in B, plus each left bucket's Object Lock mode, versions and delete markers | never - read-only |
+| delete-single ... delete-network | as in B | stack absent |
+| delete-storage | delete stack storage; its bucket and KMS key stay (Retain) | stack absent |
+| purge-leftovers | for every resource the plan recorded and every tagged `Deployment=<name>` leftover of an earlier stopping run: bucket - delete every version and delete marker (BypassGovernanceRetention when Object Lock is on), then the bucket; log group - delete; cluster - delete its manual (final) snapshots; then KMS keys - schedule deletion, 7 days | absent, never created, key already PendingDeletion |
+| billing-sweep | read-only: every billable kind in the region (EC2, EBS, EIPs, NAT, interface endpoints, load balancers, ECS with tasks, RDS, snapshots, ECR, secrets, customer KMS keys, log groups with data) and globally (CloudFront, Route 53, S3), split into the deployment's and the account's other ones; Cost Explorer's daily cost of the last 7 days | never |
+| verify | as in B, and clean only when no stack, no unresolved leftover and nothing billable of the deployment is left | never - read-only |
+| summary | as in B, plus purge results and "still charging" (the residual and every other billable resource) | never |
+
+**What cannot reach zero:** an evidence bucket whose versions are under unexpired **COMPLIANCE** retention - no
+principal, root included, deletes them before the retain-until date. It is reported as the residual with that date,
+and the KMS keys of its stack are kept (they may encrypt it); everything else goes. A key scheduled for deletion is not
+charged. Billable resources that are not the deployment's (the template bucket of `mh-deploy-iam`, ...) are reported,
+never deleted.
+
+**Permissions:** purge-leftovers and billing-sweep need what `00-deploy-iam.yaml` gained for plan 073 (statements
+PurgeStackBuckets, PurgeDeploymentKeys, PurgeLogGroups, PurgeClusterSnapshots, ZeroSpendReads) - one aws-prepare-env
+production run with `AWS_BOOTSTRAP_AUTH`. With an older `mh-deploy-iam` the flow still runs: a purge ends FAILED with
+AccessDenied, and the sweep lists the kinds it may not read as unreadable, never as empty. Snapshot deletion and key
+scheduling are limited to resources tagged `Application=MHDG-RG` - the clusters copy their tags to their final
+snapshots (`CopyTagsToSnapshot: true`).
+
+Cost Explorer bills each GetCostAndUsage request (one per run), and its numbers lag by about a day - a trend, not proof.
+
 ## C. aws-deploy-mh-single-1.2 (`source-codes/`)
 
 Deploys `10-mh-single.yaml` as stack `mhdg-rg-<deployment>-single` - one MH dispatcher on Fargate with a public IP,
