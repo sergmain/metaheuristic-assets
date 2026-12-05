@@ -37,6 +37,18 @@ def credential_session(raw, region, session_factory=None):
                            region_name=region)
 
 
+def assume_role_session(base_session, role_arn, session_name, seconds, session_factory=None):
+    """A session of role_arn, assumed with base_session's credentials and kept in memory like them. The role's
+    temporary credentials last `seconds` - set it to cover the Task's MH timeout."""
+    if session_factory is None:
+        import boto3
+        session_factory = boto3.Session
+    creds = base_session.client('sts').assume_role(RoleArn=role_arn, RoleSessionName=session_name,
+                                                   DurationSeconds=seconds)['Credentials']
+    return session_factory(aws_access_key_id=creds['AccessKeyId'], aws_secret_access_key=creds['SecretAccessKey'],
+                           aws_session_token=creds['SessionToken'], region_name=base_session.region_name)
+
+
 def refuse_root(caller_arn):
     """The account's root user is refused: its access key is the whole account, with no policy that can narrow it.
     An IAM user with AdministratorAccess does the same job and can be deleted afterwards."""

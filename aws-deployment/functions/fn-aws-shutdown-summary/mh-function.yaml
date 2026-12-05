@@ -1,0 +1,20 @@
+version: 3
+function:
+  # The termination node of aws-shutdown: reads every step's JSON report and writes one plain-text summary. No AWS
+  # call, so no Vault key.
+  code: mh.asset.aws-shutdown-summary_1.0
+  type: mh.asset.aws-shutdown-summary
+  env: python-3
+  sourcing: git
+  git:
+    repo: https://github.com/sergmain/metaheuristic-assets.git
+    branch: master
+    commit: HEAD
+    path: aws-deployment/payload/fn-aws
+  targets:
+    mh-default:
+      src: src
+      file: aws_shutdown_summary.py
+  metas:
+    # 2: every variable is named by a process meta, and task.metas exist only in params version 2.
+    - mh.task-params-version: 2

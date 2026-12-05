@@ -66,3 +66,28 @@ By hand, with a profile instead of the Vault:
 
     python payload/fn-aws/src/aws_prepare_env.py --profile <admin-profile> --region us-east-1 \
         --template <doc-processing-angular>/assemble/cloud-formation/00-deploy-iam.yaml [--execute]
+
+## B. aws-shutdown-1.0 (`source-codes/`)
+
+Shuts down deployment `<deployment>`: deletes `mhdg-rg-<deployment>-ui`, `-service`, `-database`, `-network`, in that
+order, and checks what is left. `mhdg-rg-<deployment>-storage` (the evidence bucket under Object Lock) is never
+deleted by this flow. One Function, `mh.asset.aws-shutdown-step_1.0` (Vault `AWS_DEPLOY_AUTH`), one Task per step,
+chosen by meta `step`; the termination node `mh.asset.aws-shutdown-summary_1.0` (no Vault key) aggregates every
+step's JSON report into the text Variable `shutdownSummary`.
+
+| process | what it does when production | skips when |
+|---|---|---|
+| plan | reads every stack, what its deployed template leaves behind (Retain/Snapshot, with physical ids), the UI bucket, DeletionProtection | never - read-only |
+| empty-ui-bucket | deletes every object version and delete marker of the UI bucket | ui stack absent, bucket empty |
+| delete-ui, delete-service | delete the stack through `mh-cfn`, wait (55 min max) | stack absent |
+| db-protection-off | stack update, previous template, DeletionProtection=false | stack absent, already false |
+| delete-database, delete-network | as above; the cluster leaves its final snapshot | stack absent |
+| verify | stacks gone; DELETE_SKIPPED only for the planned leftovers; leftovers checked by their service; tagged resources (Deployment=<name>, deployment region + us-east-1) classified kept/expected/unexpected | never - read-only |
+| summary | one text: every step's result in run order, leftovers, anything unexpected, outcome | never |
+
+**Inputs:** `region`, `deployment`, `deployRoleArn`, `cfnServiceRoleArn` (outputs of `mh-deploy-iam`),
+`production?`. Each step assumes `deployRoleArn` for 3600 s and passes `cfnServiceRoleArn` as RoleARN on every stack
+write - the deploy role allows stack writes only with it.
+
+A stack in `DELETE_FAILED` is deleted once more; a stack busy with anything else (`*_IN_PROGRESS` other than a
+deletion) stops the step. A failing step ends the run before the summary - its own report is still in its output.

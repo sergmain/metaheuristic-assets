@@ -21,13 +21,38 @@ UPDATABLE = {'CREATE_COMPLETE', 'UPDATE_COMPLETE', 'UPDATE_ROLLBACK_COMPLETE', '
              'IMPORT_ROLLBACK_COMPLETE'}
 
 
-def stack_status(cf, stack_name):
-    """The stack's status, or None when no live stack has the name."""
+def stack_summary(cf, stack_name):
+    """(status, stack id) of the live stack with this name, or (None, None)."""
     for page in cf.get_paginator('list_stacks').paginate(StackStatusFilter=LIVE_STATUSES):
         for summary in page.get('StackSummaries', []):
             if summary['StackName'] == stack_name:
-                return summary['StackStatus']
-    return None
+                return summary['StackStatus'], summary.get('StackId')
+    return None, None
+
+
+def stack_status(cf, stack_name):
+    """The stack's status, or None when no live stack has the name."""
+    return stack_summary(cf, stack_name)[0]
+
+
+def status_by_id(cf, stack_id):
+    """The status of a stack by its id - which still answers once the stack is deleted (DELETE_COMPLETE), where a
+    name no longer does."""
+    return cf.describe_stacks(StackName=stack_id)['Stacks'][0]['StackStatus']
+
+
+def stack_parameters(cf, stack_ref):
+    stacks = cf.describe_stacks(StackName=stack_ref).get('Stacks', [])
+    return {p['ParameterKey']: p.get('ParameterValue') for p in (stacks[0].get('Parameters', []) if stacks else [])}
+
+
+def wait_for(cf, waiter_name, stack_ref, wait_config):
+    """True when the waiter reached its success state; False when it hit a failure state or gave up."""
+    try:
+        cf.get_waiter(waiter_name).wait(StackName=stack_ref, WaiterConfig=wait_config)
+        return True
+    except WaiterError:
+        return False
 
 
 def change_set_type(stack_name, status):

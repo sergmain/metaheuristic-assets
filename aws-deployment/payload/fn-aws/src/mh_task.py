@@ -67,6 +67,17 @@ def output_target(task, role):
     return output_path(task['workingPath'], var)
 
 
+def meta_list(metas, key):
+    """A required meta holding a comma-separated list, as a list of its non-blank items in order."""
+    return [item.strip() for item in require_meta(metas, key).split(',') if item.strip()]
+
+
+def read_variable(task, name):
+    """The content of the input variable with this name, or None when it is nullified."""
+    var = find_variable(task.get('inputs'), name)
+    return None if var.get('empty') else read_text(input_path(task['workingPath'], var))
+
+
 def is_production(text):
     """Production exactly when the input's content is "true" (DAHF); a null, false or anything else is synthetic."""
     return text is not None and text.strip() == 'true'

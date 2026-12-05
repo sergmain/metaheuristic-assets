@@ -1,0 +1,28 @@
+version: 3
+function:
+  # One step of shutting down an MHDG-RG deployment on AWS - the step is chosen by the process meta 'step' (plan,
+  # empty-ui-bucket, db-protection-off, delete-stack with meta 'stack', verify). Reads the account first and acts only
+  # on what is not done yet; changes the account only when the production input is exactly true.
+  code: mh.asset.aws-shutdown-step_1.0
+  type: mh.asset.aws-shutdown-step
+  env: python-3
+  sourcing: git
+  # The payload is NOT packaged into this bundle - it is reached only through this block. HEAD, never a tag: the
+  # Dispatcher re-resolves the tip at every ExecContext creation and pins the sha into every Task of that run.
+  git:
+    repo: https://github.com/sergmain/metaheuristic-assets.git
+    branch: master
+    commit: HEAD
+    path: aws-deployment/payload/fn-aws
+  targets:
+    mh-default:
+      src: src
+      file: aws_shutdown.py
+  # AccessKeyId:SecretAccessKey of the IAM user mh-deployer, whose only right is to assume the deploy role (stack
+  # mh-deploy-iam). Handed to the Function over the Processor's loopback secret channel - never argv, env or disk.
+  api:
+    keyCode: AWS_DEPLOY_AUTH
+  metas:
+    # 2: every variable is named by a process meta, and task.metas, task.checkCode and task.secretPort exist only
+    # in params version 2.
+    - mh.task-params-version: 2
