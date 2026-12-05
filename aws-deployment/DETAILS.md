@@ -18,6 +18,24 @@ a flow as the text of an input Variable.
 - **Credentials stay in memory.** The Vault value comes over the Processor's loopback secret channel and becomes a
   boto3 session; it is never printed, written, or put in argv or env. The account's root user is refused.
 
+## Region
+
+The development account uses **`us-west-1`** (N. California), chosen 2026-12-04 for being closest to SF. Every
+flow takes the region as an input; `mh-deploy-iam`, its template bucket and the `mhdg-rg-*` stacks must all be in
+the same one. Moving to another region means deleting and recreating `mh-deploy-iam` and the template bucket.
+
+Two consequences for the later stacks (not for `mh-deploy-iam`):
+
+- **CloudFront VPC origins do not support AZ `usw1-az2`** in `us-west-1` (supported-regions table in
+  https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-vpc-origins.html).
+  `02-rg-network.yaml` picks its two AZs by position (`!Select [0|1, !GetAZs ""]`), and AZ names map to different
+  AZ IDs in every account. If either subnet lands in `usw1-az2`, the private CloudFront -> internal ALB path of
+  `05-rg-ui.yaml` fails. Before stack 02 is deployed: read the account's AZ IDs in `us-west-1`
+  (`ec2 describe-availability-zones`, field `ZoneId`) and, if `usw1-az2` is among the two chosen, pin the subnets by
+  AZ ID.
+- **The CloudFront certificate stays in `us-east-1`.** `05-rg-ui.yaml` already requires `UiCertificateArn` to be an
+  ACM certificate in `us-east-1` whatever the deployment region; the ALB's certificate is created in `us-west-1`.
+
 ## A. aws-prepare-env-1.0 (`source-codes/`)
 
 Deploys `00-deploy-iam.yaml` as stack `mh-deploy-iam`, which creates:
