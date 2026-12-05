@@ -219,6 +219,16 @@ def execute_step(step, session, ctx, production):
 # ---------------------------------------------------------------------------------------------------
 # THE BOUNDARY
 
+def template_text(value):
+    """The template input holds the template itself, or - one line naming an existing file - the path of the template
+    on the Processor's box, which is then read."""
+    candidate = value.strip()
+    if candidate and '\n' not in candidate and os.path.isfile(candidate):
+        with open(candidate, 'r', encoding='utf-8') as f:
+            return f.read()
+    return value
+
+
 def run(task, credential):
     from aws_shutdown import check_deployment
 
@@ -243,7 +253,7 @@ def run(task, credential):
         ctx.update(artifactPath=required('artifact-path'), templateBucket=required('template-bucket'),
                    artifactPrefix=meta_value(metas, 'artifact-prefix') or '')
     elif step == 'deploy-stack':
-        ctx.update(template=read_input(task, 'template') or '', parameters=optional_json('parameters'),
+        ctx.update(template=template_text(read_input(task, 'template') or ''), parameters=optional_json('parameters'),
                    artifact=optional_json('artifact'),
                    parametersFromArtifact=meta_value(metas, 'parameters-from-artifact'),
                    autoCidrParameter=meta_value(metas, 'auto-cidr-parameter'))
