@@ -28,7 +28,7 @@ def test_a_missing_report_is_named_and_the_outcome_says_unverified():
     named = reports_of_a_run(production=False)[:3] + [('networkStackReport', None)]
     text = summarize(named)
     assert 'networkStackReport: no report' in text
-    assert text.splitlines()[-1] == 'outcome: not verified - the verify step left no report'
+    assert text.splitlines()[-1] == 'outcome: not verified - the last step left no report'
 
 
 def test_run_reads_the_named_inputs_and_writes_the_text_output(tmp_path):

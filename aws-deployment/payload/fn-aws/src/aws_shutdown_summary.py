@@ -9,7 +9,7 @@ import json
 import os
 import sys
 
-from mh_task import meta_list, output_target, read_variable, write_text
+from mh_task import meta_list, meta_value, output_target, read_variable, write_text
 
 FUNCTION_TYPE = 'mh.asset.aws-shutdown-summary'
 
@@ -34,6 +34,10 @@ def _details(report):
                          + str(report['uiBucket']['objectVersions']) + ' object version(s)')
         if report.get('deletionProtection') is not None:
             lines.append('    database DeletionProtection: ' + report['deletionProtection'])
+    for line in report.get('changes') or []:
+        lines.append('    ' + line)
+    for key, value in (report.get('outputs') or {}).items():
+        lines.append('    ' + key + ' = ' + str(value))
     for f in report.get('failures') or []:
         lines.append('    FAILED ' + str(f.get('logicalId')) + ' ' + str(f.get('status')) + ': ' + str(f.get('reason')))
     if step == 'verify':
@@ -52,12 +56,12 @@ def _details(report):
     return lines
 
 
-def summarize(named_reports):
+def summarize(named_reports, title='AWS shutdown'):
     """[(variable name, parsed report or None)] in run order -> the summary text."""
     first = next((r for _, r in named_reports if r), None)
     if first is None:
-        return 'AWS shutdown - no step left a report\n'
-    lines = ['AWS shutdown - deployment ' + str(first.get('deployment')) + ', region ' + str(first.get('region'))
+        return title + ' - no step left a report\n'
+    lines = [title + ' - deployment ' + str(first.get('deployment')) + ', region ' + str(first.get('region'))
              + ', mode ' + str(first.get('mode')),
              'as ' + str(first.get('caller')), '']
     for name, report in named_reports:
@@ -67,8 +71,8 @@ def summarize(named_reports):
         lines.append(_title(name, report) + ': ' + str(report.get('result')))
         lines.extend(_details(report))
     last = named_reports[-1][1]
-    lines += ['', 'outcome: ' + (str(last.get('result')) if last and last.get('step') == 'verify'
-                                 else 'not verified - the verify step left no report')]
+    lines += ['', 'outcome: ' + (str(last.get('result')) if last and last.get('step') in ('verify', 'http-check')
+                                 else 'not verified - the last step left no report')]
     return '\n'.join(lines) + '\n'
 
 
@@ -80,7 +84,7 @@ def run(task):
     for name in names:
         text = read_variable(task, name)
         named.append((name, json.loads(text) if text and text.strip() else None))
-    summary = summarize(named)
+    summary = summarize(named, meta_value(metas, 'title') or 'AWS shutdown')
     write_text(target, summary)
     print(summary)
     return 0

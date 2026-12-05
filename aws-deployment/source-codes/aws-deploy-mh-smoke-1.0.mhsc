@@ -1,0 +1,101 @@
+// DSL for .mhsc/.mhscp is described in /mnt/shared/metaheuristic.wiki/p/source-code-dsl.md
+//
+// Deploys the MH smoke stack (doc-processing-angular assemble/cloud-formation/10-mh-smoke.yaml) as
+// mhdg-rg-<deployment>-smoke and checks it: the MH fat jar at artifactPath (a path on the Processor's box) goes to the
+// template bucket, the stack runs it on Fargate behind an ALB, and GET /test-index through the ALB must answer 200.
+//
+// Runs as the deploy role (deployRoleArn), assumed with the Vault entry AWS_DEPLOY_AUTH; the stack is written through
+// cfnServiceRoleArn. Every step reads first and skips what is done. Mode is the production input (DAHF): exactly
+// true -> the account is changed; anything else -> synthetic. Shut down with aws-shutdown-1.1 (delete-smoke).
+//
+// Launch with mh_create_exec_context_with_variables: region, deployment, deployRoleArn, cfnServiceRoleArn,
+// templateBucket (mh-deploy-iam's TemplateBucketName), artifactPath, smokeTemplate (the file's text), production.
+
+source "aws-deploy-mh-smoke-1.0" {
+
+    variables {
+        <- region
+        <- deployment
+        <- deployRoleArn
+        <- cfnServiceRoleArn
+        <- templateBucket
+        <- artifactPath
+        <- smokeTemplate
+        <- production?
+        -> uploadReport
+        -> smokeDeployReport
+        -> smokeCheckReport
+        -> deploySummary
+    }
+
+    upload-jar := mh.asset.aws-deploy-step_1.0 {
+        name "Upload the MH fat jar to the template bucket"
+        meta step = "upload-artifact",
+             artifact-prefix = "artifacts/",
+             variable-for-region = "region",
+             variable-for-deployment = "deployment",
+             variable-for-deploy-role-arn = "deployRoleArn",
+             variable-for-cfn-role-arn = "cfnServiceRoleArn",
+             variable-for-template-bucket = "templateBucket",
+             variable-for-artifact-path = "artifactPath",
+             variable-for-production = "production",
+             variable-for-report = "uploadReport"
+        <- region, deployment, deployRoleArn, cfnServiceRoleArn, templateBucket, artifactPath, production?
+        -> uploadReport: ext=".json"
+        timeout 1800
+        cache off
+        tries 1
+    }
+
+    deploy-smoke := mh.asset.aws-deploy-step_1.0 {
+        name "Create or update stack smoke"
+        meta step = "deploy-stack",
+             stack = "smoke",
+             parameters-from-artifact = "JarBucket,JarKey",
+             variable-for-region = "region",
+             variable-for-deployment = "deployment",
+             variable-for-deploy-role-arn = "deployRoleArn",
+             variable-for-cfn-role-arn = "cfnServiceRoleArn",
+             variable-for-template = "smokeTemplate",
+             variable-for-artifact = "uploadReport",
+             variable-for-production = "production",
+             variable-for-report = "smokeDeployReport"
+        <- region, deployment, deployRoleArn, cfnServiceRoleArn, smokeTemplate, uploadReport, production?
+        -> smokeDeployReport: ext=".json"
+        timeout 3600
+        cache off
+        tries 1
+    }
+
+    check := mh.asset.aws-deploy-step_1.0 {
+        name "GET /test-index through the ALB until 200"
+        meta step = "http-check",
+             stack = "smoke",
+             url-output = "Url",
+             wait-seconds = "900",
+             variable-for-region = "region",
+             variable-for-deployment = "deployment",
+             variable-for-deploy-role-arn = "deployRoleArn",
+             variable-for-cfn-role-arn = "cfnServiceRoleArn",
+             variable-for-deploy-report = "smokeDeployReport",
+             variable-for-production = "production",
+             variable-for-report = "smokeCheckReport"
+        <- region, deployment, deployRoleArn, cfnServiceRoleArn, smokeDeployReport, production?
+        -> smokeCheckReport: ext=".json"
+        timeout 1200
+        cache off
+        tries 1
+    }
+
+    summary := mh.asset.aws-shutdown-summary_1.0 {
+        name "Aggregate the step reports into one text summary"
+        meta title = "AWS deploy (MH smoke)",
+             report-variables = "uploadReport, smokeDeployReport, smokeCheckReport",
+             variable-for-summary = "deploySummary"
+        <- uploadReport, smokeDeployReport, smokeCheckReport
+        -> deploySummary: ext=".txt"
+        timeout 120
+        cache off
+        tries 1
+    }
+}

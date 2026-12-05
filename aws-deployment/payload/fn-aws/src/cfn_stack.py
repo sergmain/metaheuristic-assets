@@ -101,10 +101,11 @@ def describe_change_set(cf, stack_name, name):
     return first
 
 
-def create_change_set(cf, stack_name, name, kind, template_body, capabilities, tags, wait_config):
+def create_change_set(cf, stack_name, name, kind, template_body, capabilities, tags, wait_config, extra=None):
+    """extra: further CreateChangeSet arguments - Parameters, RoleARN."""
     check_body_size(template_body)
     cf.create_change_set(StackName=stack_name, ChangeSetName=name, ChangeSetType=kind, TemplateBody=template_body,
-                         Capabilities=capabilities, Tags=tags)
+                         Capabilities=capabilities, Tags=tags, **(extra or {}))
     try:
         cf.get_waiter('change_set_create_complete').wait(StackName=stack_name, ChangeSetName=name,
                                                          WaiterConfig=wait_config)

@@ -1,0 +1,272 @@
+# mh.asset.aws-deploy-step - one step of deploying an MHDG-RG stack, chosen by meta 'step':
+#
+#   upload-artifact  a file on the Processor's box (input artifact-path) -> s3://<template bucket>/<prefix><name>,
+#                    skipped when the object there already has the same sha256
+#   deploy-stack     the template text (input template) as stack mhdg-rg-<deployment>-<meta stack>, through a change
+#                    set with RoleARN = the CloudFormation service role; parameters: Deployment, the artifact's
+#                    bucket and key (meta parameters-from-artifact = "<BucketParam>,<KeyParam>"), and the JSON object
+#                    of input parameters if bound
+#   http-check       GET the stack output named by meta url-output until it answers 200 or the wait runs out
+#
+# State first, like aws_shutdown: a step reads before it acts and skips what is done. A stack left in
+# ROLLBACK_COMPLETE by a failed first create is deleted and created again - it accepts nothing else. Mode is the
+# production input (DAHF): exactly true -> the account is changed; anything else -> synthetic.
+
+import hashlib
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+
+from aws_credential import assume_role_session, credential_session
+from cfn_stack import (change_lines, change_set_type, create_change_set, execute_change_set, failed_events,
+                       no_changes, stack_outputs, stack_summary, status_by_id, template_plan, wait_for)
+from mh_task import is_production, meta_value, output_target, read_input, require_meta, write_text
+
+FUNCTION_TYPE = 'mh.asset.aws-deploy-step'
+SESSION_SECONDS = 3600
+CHANGE_SET_WAIT = {'Delay': 5, 'MaxAttempts': 120}
+STACK_WAIT = {'Delay': 15, 'MaxAttempts': 200}      # 50 min, under the .mhsc timeout of 3600 s
+CAPABILITIES = ['CAPABILITY_NAMED_IAM']
+HTTP_ATTEMPT_SECONDS = 15
+HTTP_TIMEOUT_SECONDS = 10
+
+
+def stack_name(deployment, suffix):
+    return 'mhdg-rg-' + deployment + '-' + suffix
+
+
+def sha256_of(path):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+# ---------------------------------------------------------------------------------------------------
+# THE STEPS - each (session, ctx, production) -> (report fields, exit code)
+
+def step_upload_artifact(session, ctx, production):
+    path = ctx['artifactPath']
+    if not os.path.isfile(path):
+        raise ValueError('the artifact ' + path + ' does not exist on this box')
+    bucket = ctx['templateBucket']
+    key = (ctx.get('artifactPrefix') or '') + os.path.basename(path)
+    sha = sha256_of(path)
+    size = os.path.getsize(path)
+    report = {'bucket': bucket, 'key': key, 'size': size, 'sha256': sha}
+    s3 = session.client('s3')
+    existing = None
+    for page in s3.get_paginator('list_objects_v2').paginate(Bucket=bucket, Prefix=key):
+        existing = next((o for o in page.get('Contents', []) if o['Key'] == key), existing)
+    if existing is not None and s3.head_object(Bucket=bucket, Key=key).get('Metadata', {}).get('sha256') == sha:
+        report['result'] = 'skip - s3://' + bucket + '/' + key + ' already holds this artifact'
+        return report, 0
+    if not production:
+        report['result'] = 'synthetic - would upload ' + str(size) + ' bytes to s3://' + bucket + '/' + key
+        return report, 0
+    s3.upload_file(path, bucket, key, ExtraArgs={'Metadata': {'sha256': sha}})
+    report['result'] = 'uploaded to s3://' + bucket + '/' + key
+    return report, 0
+
+
+def deploy_parameters(ctx):
+    params = {'Deployment': ctx['deployment']}
+    params.update(ctx.get('parameters') or {})
+    names = ctx.get('parametersFromArtifact')
+    if names:
+        bucket_param, key_param = [n.strip() for n in names.split(',')]
+        artifact = ctx.get('artifact') or {}
+        if not artifact.get('bucket') or not artifact.get('key'):
+            raise ValueError('meta parameters-from-artifact needs the upload-artifact report as input artifact')
+        params[bucket_param], params[key_param] = artifact['bucket'], artifact['key']
+    return params
+
+
+def step_deploy_stack(session, ctx, production):
+    cf = session.client('cloudformation')
+    name = stack_name(ctx['deployment'], ctx['stack'])
+    params = deploy_parameters(ctx)
+    status, stack_id = stack_summary(cf, name)
+    report = {'stack': name, 'statusBefore': status, 'parameters': params,
+              'template': template_plan(cf, ctx['template'])}
+    log = ctx['log']
+    if status == 'ROLLBACK_COMPLETE':
+        if not production:
+            report['result'] = 'synthetic - would delete the failed stack and create it again'
+            return report, 0
+        log('stack ' + name + ' is ROLLBACK_COMPLETE - deleting it before creating it again')
+        cf.delete_stack(StackName=name, RoleARN=ctx['cfnRoleArn'])
+        if not wait_for(cf, 'stack_delete_complete', stack_id, STACK_WAIT):
+            report.update(failures=failed_events(cf, stack_id), result='the failed stack could not be deleted')
+            return report, 1
+        status = None
+    kind = change_set_type(name, status)
+    report['changeSetType'] = kind
+    if not production:
+        report['result'] = 'synthetic - would ' + kind.lower() + ' ' + name
+        return report, 0
+    change_set_name = name + '-' + time.strftime('%Y%m%d-%H%M%S', time.gmtime())
+    extra = {'Parameters': [{'ParameterKey': k, 'ParameterValue': str(v)} for k, v in params.items()],
+             'RoleARN': ctx['cfnRoleArn']}
+    tags = [{'Key': 'Application', 'Value': 'MHDG-RG'}, {'Key': 'Deployment', 'Value': ctx['deployment']}]
+    change_set = create_change_set(cf, name, change_set_name, kind, ctx['template'], CAPABILITIES, tags,
+                                   CHANGE_SET_WAIT, extra)
+    if no_changes(change_set):
+        cf.delete_change_set(StackName=name, ChangeSetName=change_set_name)
+        report.update(outputs=stack_outputs(cf, name), result='skip - nothing to change')
+        return report, 0
+    if change_set.get('Status') != 'CREATE_COMPLETE':
+        report['result'] = 'change set ' + str(change_set.get('Status')) + ': ' + str(change_set.get('StatusReason'))
+        return report, 1
+    report['changes'] = change_lines(change_set)
+    ok, after, failures = execute_change_set(cf, name, change_set_name, kind, STACK_WAIT)
+    report['statusAfter'] = after
+    if not ok:
+        report.update(failures=failures, result='stack ' + name + ' is ' + str(after) + ' - not completed')
+        return report, 1
+    report.update(outputs=stack_outputs(cf, name), result='stack ' + name + ' is ' + str(after))
+    return report, 0
+
+
+def http_get(url):
+    """(status code or None, detail)."""
+    try:
+        with urllib.request.urlopen(url, timeout=HTTP_TIMEOUT_SECONDS) as answer:
+            return answer.status, answer.read(200).decode('utf-8', 'replace')
+    except urllib.error.HTTPError as e:
+        return e.code, str(e.reason)
+    except (urllib.error.URLError, OSError) as e:
+        return None, str(e)
+
+
+def step_http_check(session, ctx, production, get=http_get, sleep=time.sleep):
+    deployed = ctx.get('deployReport') or {}
+    url = (deployed.get('outputs') or {}).get(ctx['urlOutput'])
+    if not url:
+        cf = session.client('cloudformation')
+        name = stack_name(ctx['deployment'], ctx['stack'])
+        status, _ = stack_summary(cf, name)
+        url = stack_outputs(cf, name).get(ctx['urlOutput']) if status else None
+    if not url:
+        result = 'skip - no stack output ' + ctx['urlOutput'] + ' (nothing deployed)'
+        return {'result': result}, 0 if not production else 1
+    attempts = []
+    deadline = ctx.get('waitSeconds', 900)
+    started = time.monotonic()
+    while True:
+        code, detail = get(url)
+        attempts.append({'second': int(time.monotonic() - started), 'status': code, 'detail': detail[:120]})
+        if code == 200:
+            return {'url': url, 'attempts': attempts[-5:], 'tries': len(attempts),
+                    'result': '200 from ' + url + ' after ' + str(len(attempts)) + ' attempt(s)'}, 0
+        if not production or time.monotonic() - started > deadline:
+            break
+        sleep(HTTP_ATTEMPT_SECONDS)
+    last = attempts[-1]
+    report = {'url': url, 'attempts': attempts[-5:], 'tries': len(attempts),
+              'result': ('synthetic - ' if not production else 'NO 200 - ') + 'last answer ' + str(last['status'])
+                        + ' (' + last['detail'] + ')'}
+    return report, 0 if not production else 1
+
+
+STEPS = {'upload-artifact': step_upload_artifact, 'deploy-stack': step_deploy_stack, 'http-check': step_http_check}
+
+
+def execute_step(step, session, ctx, production):
+    if step not in STEPS:
+        raise ValueError("meta 'step' must be one of " + str(sorted(STEPS)) + ', not ' + repr(step))
+    identity = session.client('sts').get_caller_identity()
+    mode = 'production' if production else 'synthetic'
+    ctx['log']('step ' + step + ', deployment ' + ctx['deployment'] + ', region ' + str(session.region_name)
+               + ', mode ' + mode + ', as ' + identity['Arn'])
+    fields, code = STEPS[step](session, ctx, production)
+    ctx['log']('result: ' + str(fields.get('result')))
+    report = {'step': step, 'mode': mode, 'deployment': ctx['deployment'], 'region': session.region_name,
+              'caller': identity['Arn']}
+    report.update(fields)
+    return report, code
+
+
+# ---------------------------------------------------------------------------------------------------
+# THE BOUNDARY
+
+def run(task, credential):
+    from aws_shutdown import check_deployment
+
+    metas = task.get('metas') or []
+    step = require_meta(metas, 'step')
+
+    def required(role):
+        value = (read_input(task, role) or '').strip()
+        if not value:
+            raise ValueError('the ' + role + ' input is empty')
+        return value
+
+    def optional_json(role):
+        if meta_value(metas, 'variable-for-' + role) is None:
+            return None
+        text = read_input(task, role)
+        return json.loads(text) if text and text.strip() else None
+
+    ctx = {'deployment': check_deployment(required('deployment')), 'cfnRoleArn': required('cfn-role-arn'),
+           'stack': meta_value(metas, 'stack'), 'log': print}
+    if step == 'upload-artifact':
+        ctx.update(artifactPath=required('artifact-path'), templateBucket=required('template-bucket'),
+                   artifactPrefix=meta_value(metas, 'artifact-prefix') or '')
+    elif step == 'deploy-stack':
+        ctx.update(template=read_input(task, 'template') or '', parameters=optional_json('parameters'),
+                   artifact=optional_json('artifact'),
+                   parametersFromArtifact=meta_value(metas, 'parameters-from-artifact'))
+        if not ctx['stack'] or not ctx['template'].strip():
+            raise ValueError("deploy-stack needs meta 'stack' and a non-empty template input")
+    elif step == 'http-check':
+        ctx.update(deployReport=optional_json('deploy-report'), urlOutput=require_meta(metas, 'url-output'),
+                   waitSeconds=int(meta_value(metas, 'wait-seconds') or 900))
+    region = required('region')
+    deploy_role = required('deploy-role-arn')
+    production = is_production(read_input(task, 'production'))
+    report_target = output_target(task, 'report')
+    if credential is None:
+        raise ValueError('no credential was handed over: the Function descriptor must declare the Vault entry as '
+                         'api.keyCode, but the params file carries no secretPort / checkCode')
+    session = assume_role_session(credential_session(credential, region), deploy_role, 'mh-deploy-' + step,
+                                  SESSION_SECONDS)
+    report, code = execute_step(step, session, ctx, production)
+    write_text(report_target, json.dumps(report, indent=2, ensure_ascii=False))
+    return code
+
+
+def main(argv):
+    from botocore.exceptions import BotoCoreError, ClientError
+    import yaml
+    from mh_secret_client import exchange, extract_secret_fields, zero
+
+    print(FUNCTION_TYPE)
+    print('Cwd: ', os.getcwd())
+    print('Script: ', os.path.abspath(__file__))
+    # the LAST positional argument is always the absolute path to the params file
+    with open(argv[len(argv) - 1], 'r', encoding='utf-8') as stream:
+        params = yaml.load(stream, Loader=yaml.FullLoader)
+    # FIRST, before anything that can take time: the Processor's accept() waits 10 seconds for this connection
+    port, check_code = extract_secret_fields(params)
+    try:
+        credential = exchange(port, check_code) if port is not None else None
+    except OSError as e:
+        print('FAILED: the secret handoff did not complete: ' + str(e))
+        return 1
+    try:
+        return run(params['task'], credential)
+    except (ValueError, RuntimeError, OSError, ClientError, BotoCoreError) as e:
+        print('FAILED: ' + type(e).__name__ + ': ' + str(e))
+        return 1
+    finally:
+        if credential is not None:
+            zero(credential)
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

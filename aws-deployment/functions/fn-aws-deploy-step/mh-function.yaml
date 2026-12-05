@@ -1,0 +1,24 @@
+version: 3
+function:
+  # One step of deploying an MHDG-RG stack - chosen by the process meta 'step' (upload-artifact, deploy-stack,
+  # http-check). Reads the account first and acts only on what is not done yet; changes the account only when the
+  # production input is exactly true.
+  code: mh.asset.aws-deploy-step_1.0
+  type: mh.asset.aws-deploy-step
+  env: python-3
+  sourcing: git
+  git:
+    repo: https://github.com/sergmain/metaheuristic-assets.git
+    branch: master
+    commit: HEAD
+    path: aws-deployment/payload/fn-aws
+  targets:
+    mh-default:
+      src: src
+      file: aws_deploy.py
+  # AccessKeyId:SecretAccessKey of the IAM user mh-deployer, whose only right is to assume the deploy role (stack
+  # mh-deploy-iam). Handed to the Function over the Processor's loopback secret channel - never argv, env or disk.
+  api:
+    keyCode: AWS_DEPLOY_AUTH
+  metas:
+    - mh.task-params-version: 2
