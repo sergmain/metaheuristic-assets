@@ -85,3 +85,23 @@ def test_http_check_fails_when_200_never_comes():
                                              urlOutput='Url', waitSeconds=-1), True,
                                    get=lambda url: (403, 'Forbidden'), sleep=lambda s: None)
     assert code == 1 and report['result'] == 'NO 200 - last answer 403 (Forbidden)'
+
+
+def test_the_auto_cidr_parameter_is_this_box_ip_as_slash_32():
+    params = deploy_parameters(ctx(autoCidrParameter='AllowedCidr'), own_ip=lambda: '203.0.113.7')
+    assert params == {'Deployment': 'dev', 'AllowedCidr': '203.0.113.7/32'}
+
+
+def test_http_check_finds_the_task_ip_through_its_security_group():
+    found = iter([[], ['198.51.100.9']])
+    seen = []
+
+    def get(url):
+        seen.append(url)
+        return 200, 'test-index'
+
+    report, code = step_http_check(None, ctx(deployReport={'outputs': {'CheckUrlTemplate': 'http://{ip}:8080/test-index',
+                                                                     'TaskSecurityGroupId': 'sg-1'}},
+                                             urlOutput='CheckUrlTemplate', ipFromOutput='TaskSecurityGroupId'),
+                                   True, get=get, sleep=lambda s: None, ips=lambda session, sg: next(found))
+    assert code == 0 and seen == ['http://198.51.100.9:8080/test-index'] and report['tries'] == 2

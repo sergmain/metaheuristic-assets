@@ -73,9 +73,17 @@ def step_upload_artifact(session, ctx, production):
     return report, 0
 
 
-def deploy_parameters(ctx):
+def own_public_ip():
+    """This box's public IPv4 as AWS sees it."""
+    with urllib.request.urlopen('https://checkip.amazonaws.com', timeout=HTTP_TIMEOUT_SECONDS) as answer:
+        return answer.read().decode('ascii').strip()
+
+
+def deploy_parameters(ctx, own_ip=own_public_ip):
     params = {'Deployment': ctx['deployment']}
     params.update(ctx.get('parameters') or {})
+    if ctx.get('autoCidrParameter'):
+        params[ctx['autoCidrParameter']] = own_ip() + '/32'
     names = ctx.get('parametersFromArtifact')
     if names:
         bucket_param, key_param = [n.strip() for n in names.split(',')]
@@ -143,26 +151,43 @@ def http_get(url):
         return None, str(e)
 
 
-def step_http_check(session, ctx, production, get=http_get, sleep=time.sleep):
-    deployed = ctx.get('deployReport') or {}
-    url = (deployed.get('outputs') or {}).get(ctx['urlOutput'])
-    if not url:
+def task_public_ips(session, security_group_id):
+    """Public IPs of the in-use network interfaces carrying the group - a Fargate task's ENI, found without ECS
+    permissions."""
+    answer = session.client('ec2').describe_network_interfaces(
+        Filters=[{'Name': 'group-id', 'Values': [security_group_id]}, {'Name': 'status', 'Values': ['in-use']}])
+    return [ni['Association']['PublicIp'] for ni in answer.get('NetworkInterfaces', [])
+            if ni.get('Association', {}).get('PublicIp')]
+
+
+def step_http_check(session, ctx, production, get=http_get, sleep=time.sleep, ips=task_public_ips):
+    outputs = (ctx.get('deployReport') or {}).get('outputs') or {}
+    if not outputs:
         cf = session.client('cloudformation')
         name = stack_name(ctx['deployment'], ctx['stack'])
         status, _ = stack_summary(cf, name)
-        url = stack_outputs(cf, name).get(ctx['urlOutput']) if status else None
+        outputs = stack_outputs(cf, name) if status else {}
+    url = outputs.get(ctx['urlOutput'])
     if not url:
         result = 'skip - no stack output ' + ctx['urlOutput'] + ' (nothing deployed)'
         return {'result': result}, 0 if not production else 1
+    group = outputs.get(ctx['ipFromOutput']) if ctx.get('ipFromOutput') else None
     attempts = []
     deadline = ctx.get('waitSeconds', 900)
     started = time.monotonic()
     while True:
-        code, detail = get(url)
+        if group:
+            found = ips(session, group)
+            target = url.replace('{ip}', found[0]) if found else None
+        else:
+            target = url
+        code, detail = get(target) if target else (None, 'no task with a public IP yet')
+        if target:
+            url_seen = target
         attempts.append({'second': int(time.monotonic() - started), 'status': code, 'detail': detail[:120]})
         if code == 200:
-            return {'url': url, 'attempts': attempts[-5:], 'tries': len(attempts),
-                    'result': '200 from ' + url + ' after ' + str(len(attempts)) + ' attempt(s)'}, 0
+            return {'url': url_seen, 'attempts': attempts[-5:], 'tries': len(attempts),
+                    'result': '200 from ' + url_seen + ' after ' + str(len(attempts)) + ' attempt(s)'}, 0
         if not production or time.monotonic() - started > deadline:
             break
         sleep(HTTP_ATTEMPT_SECONDS)
@@ -220,11 +245,13 @@ def run(task, credential):
     elif step == 'deploy-stack':
         ctx.update(template=read_input(task, 'template') or '', parameters=optional_json('parameters'),
                    artifact=optional_json('artifact'),
-                   parametersFromArtifact=meta_value(metas, 'parameters-from-artifact'))
+                   parametersFromArtifact=meta_value(metas, 'parameters-from-artifact'),
+                   autoCidrParameter=meta_value(metas, 'auto-cidr-parameter'))
         if not ctx['stack'] or not ctx['template'].strip():
             raise ValueError("deploy-stack needs meta 'stack' and a non-empty template input")
     elif step == 'http-check':
         ctx.update(deployReport=optional_json('deploy-report'), urlOutput=require_meta(metas, 'url-output'),
+                   ipFromOutput=meta_value(metas, 'ip-from-output'),
                    waitSeconds=int(meta_value(metas, 'wait-seconds') or 900))
     region = required('region')
     deploy_role = required('deploy-role-arn')

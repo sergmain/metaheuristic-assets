@@ -32,8 +32,9 @@ from mh_task import is_production, meta_value, output_target, read_input, requir
 
 FUNCTION_TYPE = 'mh.asset.aws-shutdown-step'
 STORAGE = 'storage'
-# smoke: the stand-alone stack of 10-mh-smoke.yaml, independent of the others.
-DELETION_ORDER = ('smoke', 'ui', 'service', 'database', 'network')
+# single: the stand-alone stack of 10-mh-single.yaml, independent of the others; smoke: its predecessor's name,
+# kept so aws-shutdown-1.1 still runs.
+DELETION_ORDER = ('smoke', 'single', 'ui', 'service', 'database', 'network')
 SESSION_SECONDS = 3600
 # 55 minutes: under the .mhsc timeout of 3600 s, so a slow deletion ends with this Function's own report.
 STACK_WAIT = {'Delay': 30, 'MaxAttempts': 110}

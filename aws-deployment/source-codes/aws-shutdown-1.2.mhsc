@@ -1,0 +1,203 @@
+// DSL for .mhsc/.mhscp is described in /mnt/shared/metaheuristic.wiki/p/source-code-dsl.md
+//
+// 1.2: deletes the single stack (10-mh-single.yaml) first - it replaced 1.1's smoke stack.
+//
+// Shuts down the MHDG-RG deployment named by the deployment input: deletes stacks mhdg-rg-<deployment>-ui, -service,
+// -database and -network, in that order, and checks that only the expected resources are left. The evidence stack
+// mhdg-rg-<deployment>-storage is never deleted here.
+//
+// Every step reads the account first and acts only on what is not done yet, so a repeated run continues from where the
+// account is. Its mode is the production input (DAHF): exactly true -> the account is changed; anything else (launch
+// with JSON null) -> synthetic: every step reads and reports what it would do.
+//
+// The steps run as the deploy role (deployRoleArn, stack mh-deploy-iam's DeployRoleArn output), assumed with the
+// Vault entry AWS_DEPLOY_AUTH; every stack write passes cfnServiceRoleArn (CfnServiceRoleArn output) as RoleARN.
+// The last process writes one text summary of all step reports.
+//
+// Launch with mh_create_exec_context_with_variables: region, deployment, deployRoleArn, cfnServiceRoleArn, production.
+
+source "aws-shutdown-1.2" {
+
+    variables {
+        <- region
+        <- deployment
+        <- deployRoleArn
+        <- cfnServiceRoleArn
+        <- production?
+        -> shutdownPlan
+        -> uiBucketReport
+        -> singleStackReport
+        -> uiStackReport
+        -> serviceStackReport
+        -> dbProtectionReport
+        -> databaseStackReport
+        -> networkStackReport
+        -> shutdownReport
+        -> shutdownSummary
+    }
+
+    plan := mh.asset.aws-shutdown-step_1.0 {
+        name "Read what would be deleted and what would be left"
+        meta step = "plan",
+             variable-for-region = "region",
+             variable-for-deployment = "deployment",
+             variable-for-deploy-role-arn = "deployRoleArn",
+             variable-for-cfn-role-arn = "cfnServiceRoleArn",
+             variable-for-production = "production",
+             variable-for-report = "shutdownPlan"
+        <- region, deployment, deployRoleArn, cfnServiceRoleArn, production?
+        -> shutdownPlan: ext=".json"
+        timeout 600
+        // Every run must read the account as it is now.
+        cache off
+        tries 1
+    }
+
+    empty-ui-bucket := mh.asset.aws-shutdown-step_1.0 {
+        name "Empty the UI bucket - CloudFormation does not delete a bucket with objects"
+        meta step = "empty-ui-bucket",
+             variable-for-region = "region",
+             variable-for-deployment = "deployment",
+             variable-for-deploy-role-arn = "deployRoleArn",
+             variable-for-cfn-role-arn = "cfnServiceRoleArn",
+             variable-for-production = "production",
+             variable-for-report = "uiBucketReport"
+        <- region, deployment, deployRoleArn, cfnServiceRoleArn, production?
+        -> uiBucketReport: ext=".json"
+        timeout 1800
+        cache off
+        tries 1
+    }
+
+    delete-single := mh.asset.aws-shutdown-step_1.0 {
+        name "Delete stack single (10-mh-single.yaml) - its cluster leaves a final snapshot"
+        meta step = "delete-stack",
+             stack = "single",
+             variable-for-region = "region",
+             variable-for-deployment = "deployment",
+             variable-for-deploy-role-arn = "deployRoleArn",
+             variable-for-cfn-role-arn = "cfnServiceRoleArn",
+             variable-for-production = "production",
+             variable-for-report = "singleStackReport"
+        <- region, deployment, deployRoleArn, cfnServiceRoleArn, production?
+        -> singleStackReport: ext=".json"
+        timeout 3600
+        cache off
+        tries 1
+    }
+
+    delete-ui := mh.asset.aws-shutdown-step_1.0 {
+        name "Delete stack ui"
+        meta step = "delete-stack",
+             stack = "ui",
+             variable-for-region = "region",
+             variable-for-deployment = "deployment",
+             variable-for-deploy-role-arn = "deployRoleArn",
+             variable-for-cfn-role-arn = "cfnServiceRoleArn",
+             variable-for-production = "production",
+             variable-for-report = "uiStackReport"
+        <- region, deployment, deployRoleArn, cfnServiceRoleArn, production?
+        -> uiStackReport: ext=".json"
+        // CloudFront deletions are the slowest; the step's own wait stops at 55 minutes.
+        timeout 3600
+        cache off
+        tries 1
+    }
+
+    delete-service := mh.asset.aws-shutdown-step_1.0 {
+        name "Delete stack service"
+        meta step = "delete-stack",
+             stack = "service",
+             variable-for-region = "region",
+             variable-for-deployment = "deployment",
+             variable-for-deploy-role-arn = "deployRoleArn",
+             variable-for-cfn-role-arn = "cfnServiceRoleArn",
+             variable-for-production = "production",
+             variable-for-report = "serviceStackReport"
+        <- region, deployment, deployRoleArn, cfnServiceRoleArn, production?
+        -> serviceStackReport: ext=".json"
+        timeout 3600
+        cache off
+        tries 1
+    }
+
+    db-protection-off := mh.asset.aws-shutdown-step_1.0 {
+        name "Turn the database stack's DeletionProtection off"
+        meta step = "db-protection-off",
+             variable-for-region = "region",
+             variable-for-deployment = "deployment",
+             variable-for-deploy-role-arn = "deployRoleArn",
+             variable-for-cfn-role-arn = "cfnServiceRoleArn",
+             variable-for-production = "production",
+             variable-for-report = "dbProtectionReport"
+        <- region, deployment, deployRoleArn, cfnServiceRoleArn, production?
+        -> dbProtectionReport: ext=".json"
+        timeout 3600
+        cache off
+        tries 1
+    }
+
+    delete-database := mh.asset.aws-shutdown-step_1.0 {
+        name "Delete stack database - its cluster leaves a final snapshot"
+        meta step = "delete-stack",
+             stack = "database",
+             variable-for-region = "region",
+             variable-for-deployment = "deployment",
+             variable-for-deploy-role-arn = "deployRoleArn",
+             variable-for-cfn-role-arn = "cfnServiceRoleArn",
+             variable-for-production = "production",
+             variable-for-report = "databaseStackReport"
+        <- region, deployment, deployRoleArn, cfnServiceRoleArn, production?
+        -> databaseStackReport: ext=".json"
+        timeout 3600
+        cache off
+        tries 1
+    }
+
+    delete-network := mh.asset.aws-shutdown-step_1.0 {
+        name "Delete stack network"
+        meta step = "delete-stack",
+             stack = "network",
+             variable-for-region = "region",
+             variable-for-deployment = "deployment",
+             variable-for-deploy-role-arn = "deployRoleArn",
+             variable-for-cfn-role-arn = "cfnServiceRoleArn",
+             variable-for-production = "production",
+             variable-for-report = "networkStackReport"
+        <- region, deployment, deployRoleArn, cfnServiceRoleArn, production?
+        -> networkStackReport: ext=".json"
+        timeout 3600
+        cache off
+        tries 1
+    }
+
+    verify := mh.asset.aws-shutdown-step_1.0 {
+        name "Check that only the expected resources are left"
+        meta step = "verify",
+             variable-for-region = "region",
+             variable-for-deployment = "deployment",
+             variable-for-deploy-role-arn = "deployRoleArn",
+             variable-for-cfn-role-arn = "cfnServiceRoleArn",
+             variable-for-production = "production",
+             variable-for-plan = "shutdownPlan",
+             variable-for-report = "shutdownReport"
+        <- region, deployment, deployRoleArn, cfnServiceRoleArn, production?, shutdownPlan
+        -> shutdownReport: ext=".json"
+        timeout 600
+        cache off
+        tries 1
+    }
+
+    summary := mh.asset.aws-shutdown-summary_1.0 {
+        name "Aggregate the step reports into one text summary"
+        // In run order: the summary lists them as they are named here.
+        meta report-variables = "shutdownPlan, uiBucketReport, singleStackReport, uiStackReport, serviceStackReport, dbProtectionReport, databaseStackReport, networkStackReport, shutdownReport",
+             variable-for-summary = "shutdownSummary"
+        <- shutdownPlan, uiBucketReport, singleStackReport, uiStackReport, serviceStackReport, dbProtectionReport, databaseStackReport,
+           networkStackReport, shutdownReport
+        -> shutdownSummary: ext=".txt"
+        timeout 120
+        cache off
+        tries 1
+    }
+}
