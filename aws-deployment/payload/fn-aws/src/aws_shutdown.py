@@ -668,6 +668,24 @@ def classify_tag_hits(hits, storage_stack, expected, expected_arns=frozenset()):
     return out
 
 
+def still_there(session, hit):
+    """Whether a tagged hit is a resource that still exists. The tagging index lags a deletion and lists stacks too:
+    a stack is judged by its own status in verify, and an ECS cluster can be asked directly - a deleted one stays
+    visible as INACTIVE for a while and costs nothing. Anything else counts as there."""
+    parts = hit['arn'].split(':', 5)
+    if len(parts) < 6:
+        return True
+    if parts[2] == 'cloudformation':
+        return False
+    if parts[2] == 'ecs' and parts[5].startswith('cluster/'):
+        try:
+            clusters = session.client('ecs').describe_clusters(clusters=[hit['arn']]).get('clusters', [])
+        except (ClientError, BotoCoreError):
+            return True
+        return any(c.get('status') != 'INACTIVE' for c in clusters)
+    return True
+
+
 def is_resolved(state):
     """A leftover that no longer charges: gone, never created, or a key pending deletion."""
     return (state in ('absent', 'no snapshot') or state.startswith('exists, PendingDeletion')
@@ -701,7 +719,8 @@ def step_verify(session, ctx, production):
                     unresolved += [entry['name'] + '/' + k['logicalId'] + ': ' + k['state'] for k in item['leftovers']
                                    if not is_resolved(k['state']) and (entry['name'], k['logicalId']) not in residual]
         stacks.append(item)
-    tags = classify_tag_hits(tagged_resources(session, deployment), None if zero else stack_name(deployment, STORAGE),
+    hits = [h for h in tagged_resources(session, deployment) if still_there(session, h)]
+    tags = classify_tag_hits(hits, None if zero else stack_name(deployment, STORAGE),
                              expected, frozenset(i['arn'] for i in purged if i.get('arn')))
     billable = [b['type'] + ' ' + str(b['id']) for b in ((ctx.get('sweep') or {}).get('deployment') or [])] if zero else []
     clean = not not_gone and not odd_skips and not tags['unexpected'] and not unresolved and not billable

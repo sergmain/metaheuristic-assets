@@ -41,6 +41,7 @@ class Account:
         self.locks = {}       # bucket name -> default retention mode ('GOVERNANCE' | 'COMPLIANCE' | None = enabled, no rule)
         self.retention = {}   # (bucket, key, version id) -> (mode, retain-until datetime)
         self.now = None       # what 'now' is for retention checks
+        self.ecs_clusters = {}  # cluster ARN -> status ('ACTIVE' | 'INACTIVE')
         self.writes = []
 
     def add_stack(self, name, status='CREATE_COMPLETE', template='Resources: {}', resources=None, outputs=None,
@@ -214,6 +215,14 @@ class FakeRds:
             self.a.snapshots[cluster] = [s for s in ids if s != DBClusterSnapshotIdentifier]
 
 
+class FakeEcs:
+    def __init__(self, account):
+        self.a = account
+
+    def describe_clusters(self, clusters):
+        return {'clusters': [{'clusterArn': c, 'status': self.a.ecs_clusters[c]} for c in clusters if c in self.a.ecs_clusters]}
+
+
 class FakeTagging:
     def __init__(self, account, region):
         self.a, self.region = account, region
@@ -239,4 +248,4 @@ class AccountSession:
         if name == 'resourcegroupstaggingapi':
             return FakeTagging(self.a, region_name or self.region_name)
         return {'cloudformation': FakeCloudFormation, 's3': FakeS3, 'kms': FakeKms, 'logs': FakeLogs, 'rds': FakeRds,
-                'sts': lambda a: FakeSts()}[name](self.a)
+                'ecs': FakeEcs, 'sts': lambda a: FakeSts()}[name](self.a)

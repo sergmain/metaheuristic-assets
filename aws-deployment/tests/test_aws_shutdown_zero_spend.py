@@ -184,6 +184,22 @@ def test_a_rolled_back_single_stack_is_deleted_and_its_never_created_cluster_is_
     assert purge_code == 0 and code == 0 and verify['result'] == 'clean - nothing of the deployment is left'
 
 
+def test_verify_ignores_the_stack_itself_and_an_inactive_ecs_cluster_in_the_tag_index():
+    # EC #16290 (2026-12-04): the tag index listed the rolled-back stack and its INACTIVE ECS cluster
+    a = Account()
+    a.add_stack('mhdg-rg-dev-single', status='ROLLBACK_COMPLETE', template=SINGLE_TEMPLATE, resources={})
+    stack_arn = next(iter(a.stacks))
+    cluster = 'arn:aws:ecs:us-west-1:111122223333:cluster/mhdg-rg-dev-single'
+    single = {'Deployment': 'dev', 'aws:cloudformation:stack-name': 'mhdg-rg-dev-single', 'aws:cloudformation:logical-id': 'Cluster'}
+    a.tagged += [{'arn': stack_arn, 'tags': {'Deployment': 'dev'}}, {'arn': cluster, 'tags': single}]
+    a.ecs_clusters[cluster] = 'INACTIVE'
+    _, _, _, _, (verify, code) = zero_spend(a, production=True)
+    assert code == 0 and verify['tagged']['unexpected'] == [] and verify['result'].startswith('clean')
+    a.ecs_clusters[cluster] = 'ACTIVE'
+    _, _, _, _, (verify, code) = zero_spend(a, production=True)
+    assert code == 1 and [u['arn'] for u in verify['tagged']['unexpected']] == [cluster]
+
+
 # --- leftovers an earlier stopping run left, found by their tags ----------------------------------------------------
 
 def test_a_tagged_leftover_without_its_stack_is_purged():
