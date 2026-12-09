@@ -1,0 +1,4 @@
+# PYVERIF2_4_suite - written by nrvv-test-author
+tests/test_PYVERIF2_4_suite.py::test_world_prints_exactly_hello_world_line
+tests/test_PYVERIF2_4_suite.py::test_alice_prints_exactly_hello_alice_line
+tests/test_PYVERIF2_4_suite.py::test_output_is_single_line
