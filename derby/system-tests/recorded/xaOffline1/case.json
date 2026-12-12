@@ -1,0 +1,17 @@
+{
+  "name": "xaOffline1",
+  "input": "xaOffline1.sql",
+  "output": "xaOffline1.out",
+  "clientOutput": null,
+  "siblings": [
+    "xaOffline1_derby.properties",
+    "xaOffline1_sed.properties"
+  ],
+  "defaults": [
+    "default_app.properties",
+    "default_derby.properties"
+  ],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/store/xaOffline1.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

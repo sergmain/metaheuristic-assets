@@ -1,0 +1,11 @@
+{
+  "name": "yts799",
+  "input": "yts799.sql",
+  "output": "yts799.out",
+  "clientOutput": null,
+  "siblings": [],
+  "defaults": [],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/nist/yts799.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

@@ -1,0 +1,16 @@
+{
+  "name": "I18NImportExport",
+  "input": "I18NImportExport.sql",
+  "output": "I18NImportExport.out",
+  "clientOutput": null,
+  "siblings": [
+    "I18NImportExport.java"
+  ],
+  "defaults": [
+    "default_app.properties",
+    "default_derby.properties"
+  ],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/i18n/I18NImportExport.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

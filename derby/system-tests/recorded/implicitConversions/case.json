@@ -1,0 +1,17 @@
+{
+  "name": "implicitConversions",
+  "input": "implicitConversions.sql",
+  "output": "implicitConversions.out",
+  "clientOutput": null,
+  "siblings": [
+    "implicitConversions_app.properties",
+    "implicitConversions_derby.properties"
+  ],
+  "defaults": [
+    "default_app.properties",
+    "default_derby.properties"
+  ],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/lang/implicitConversions.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

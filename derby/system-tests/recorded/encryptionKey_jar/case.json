@@ -1,0 +1,16 @@
+{
+  "name": "encryptionKey_jar",
+  "input": "encryptionKey_jar.sql",
+  "output": "encryptionKey_jar.out",
+  "clientOutput": null,
+  "siblings": [
+    "encryptionKey_jar_app.properties"
+  ],
+  "defaults": [
+    "default_app.properties",
+    "default_derby.properties"
+  ],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/store/encryptionKey_jar.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

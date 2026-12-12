@@ -1,0 +1,11 @@
+{
+  "name": "basetab",
+  "input": "basetab.sql",
+  "output": "basetab.out",
+  "clientOutput": null,
+  "siblings": [],
+  "defaults": [],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/nist/basetab.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

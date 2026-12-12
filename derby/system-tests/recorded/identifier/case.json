@@ -1,0 +1,14 @@
+{
+  "name": "identifier",
+  "input": "identifier.sql",
+  "output": "identifier.out",
+  "clientOutput": null,
+  "siblings": [],
+  "defaults": [
+    "default_app.properties",
+    "default_derby.properties"
+  ],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/lang/identifier.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

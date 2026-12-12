@@ -1,0 +1,11 @@
+{
+  "name": "xts731",
+  "input": "xts731.sql",
+  "output": "xts731.out",
+  "clientOutput": null,
+  "siblings": [],
+  "defaults": [],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/nist/xts731.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

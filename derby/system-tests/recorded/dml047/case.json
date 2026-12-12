@@ -1,0 +1,11 @@
+{
+  "name": "dml047",
+  "input": "dml047.sql",
+  "output": "dml047.out",
+  "clientOutput": null,
+  "siblings": [],
+  "defaults": [],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/nist/dml047.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

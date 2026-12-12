@@ -1,0 +1,14 @@
+{
+  "name": "heapscan",
+  "input": "heapscan.sql",
+  "output": "heapscan.out",
+  "clientOutput": null,
+  "siblings": [],
+  "defaults": [
+    "default_app.properties",
+    "default_derby.properties"
+  ],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/store/heapscan.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

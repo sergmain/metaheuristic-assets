@@ -1,0 +1,11 @@
+{
+  "name": "yts797",
+  "input": "yts797.sql",
+  "output": "yts797.out",
+  "clientOutput": null,
+  "siblings": [],
+  "defaults": [],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/nist/yts797.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

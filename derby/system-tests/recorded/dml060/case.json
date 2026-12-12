@@ -1,0 +1,11 @@
+{
+  "name": "dml060",
+  "input": "dml060.sql",
+  "output": "dml060.out",
+  "clientOutput": null,
+  "siblings": [],
+  "defaults": [],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/nist/dml060.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

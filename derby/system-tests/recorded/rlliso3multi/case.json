@@ -1,0 +1,17 @@
+{
+  "name": "rlliso3multi",
+  "input": "rlliso3multi.sql",
+  "output": "rlliso3multi.out",
+  "clientOutput": null,
+  "siblings": [
+    "rlliso3multi_app.properties",
+    "rlliso3multi_derby.properties"
+  ],
+  "defaults": [
+    "default_app.properties",
+    "default_derby.properties"
+  ],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/store/rlliso3multi.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

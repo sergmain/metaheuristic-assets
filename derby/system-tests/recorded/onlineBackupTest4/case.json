@@ -1,0 +1,16 @@
+{
+  "name": "onlineBackupTest4",
+  "input": "onlineBackupTest4.sql",
+  "output": "onlineBackupTest4.out",
+  "clientOutput": null,
+  "siblings": [
+    "onlineBackupTest4_app.properties"
+  ],
+  "defaults": [
+    "default_app.properties",
+    "default_derby.properties"
+  ],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/store/onlineBackupTest4.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

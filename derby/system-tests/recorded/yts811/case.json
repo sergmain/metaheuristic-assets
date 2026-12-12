@@ -1,0 +1,11 @@
+{
+  "name": "yts811",
+  "input": "yts811.sql",
+  "output": "yts811.out",
+  "clientOutput": null,
+  "siblings": [],
+  "defaults": [],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/nist/yts811.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

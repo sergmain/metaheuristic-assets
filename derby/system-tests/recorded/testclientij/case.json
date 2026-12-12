@@ -1,0 +1,14 @@
+{
+  "name": "testclientij",
+  "input": "testclientij.sql",
+  "output": "testclientij.out",
+  "clientOutput": null,
+  "siblings": [],
+  "defaults": [
+    "default_app.properties",
+    "default_derby.properties"
+  ],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/derbynet/testclientij.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

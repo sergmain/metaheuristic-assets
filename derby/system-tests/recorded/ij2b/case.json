@@ -1,0 +1,14 @@
+{
+  "name": "ij2b",
+  "input": "ij2b.sql",
+  "output": "ij2b.out",
+  "clientOutput": null,
+  "siblings": [],
+  "defaults": [
+    "default_app.properties",
+    "default_derby.properties"
+  ],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/tools/ij2b.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

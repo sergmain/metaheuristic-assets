@@ -1,0 +1,11 @@
+{
+  "name": "cdr030",
+  "input": "cdr030.sql",
+  "output": "cdr030.out",
+  "clientOutput": null,
+  "siblings": [],
+  "defaults": [],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/nist/cdr030.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

@@ -1,0 +1,11 @@
+{
+  "name": "schema4",
+  "input": "schema4.sql",
+  "output": "schema4.out",
+  "clientOutput": null,
+  "siblings": [],
+  "defaults": [],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/nist/schema4.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

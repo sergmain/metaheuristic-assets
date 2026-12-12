@@ -1,0 +1,11 @@
+{
+  "name": "temp_schem10",
+  "input": "temp_schem10.sql",
+  "output": "temp_schem10.out",
+  "clientOutput": null,
+  "siblings": [],
+  "defaults": [],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/nist/temp_schem10.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

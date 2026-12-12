@@ -1,0 +1,11 @@
+{
+  "name": "temp_cts5tab",
+  "input": "temp_cts5tab.sql",
+  "output": "temp_cts5tab.out",
+  "clientOutput": null,
+  "siblings": [],
+  "defaults": [],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/nist/temp_cts5tab.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

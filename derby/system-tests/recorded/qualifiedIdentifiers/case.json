@@ -1,0 +1,14 @@
+{
+  "name": "qualifiedIdentifiers",
+  "input": "qualifiedIdentifiers.sql",
+  "output": "qualifiedIdentifiers.out",
+  "clientOutput": null,
+  "siblings": [],
+  "defaults": [
+    "default_app.properties",
+    "default_derby.properties"
+  ],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/tools/qualifiedIdentifiers.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

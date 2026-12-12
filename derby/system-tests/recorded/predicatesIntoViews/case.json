@@ -1,0 +1,16 @@
+{
+  "name": "predicatesIntoViews",
+  "input": "predicatesIntoViews.sql",
+  "output": "predicatesIntoViews.out",
+  "clientOutput": null,
+  "siblings": [
+    "predicatesIntoViews_derby.properties"
+  ],
+  "defaults": [
+    "default_app.properties",
+    "default_derby.properties"
+  ],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/lang/predicatesIntoViews.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

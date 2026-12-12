@@ -1,0 +1,16 @@
+{
+  "name": "refActions",
+  "input": "refActions.sql",
+  "output": "refActions.out",
+  "clientOutput": null,
+  "siblings": [
+    "refActions_derby.properties"
+  ],
+  "defaults": [
+    "default_app.properties",
+    "default_derby.properties"
+  ],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/lang/refActions.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

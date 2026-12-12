@@ -1,0 +1,14 @@
+{
+  "name": "ij7",
+  "input": "ij7.sql",
+  "output": "ij7.out",
+  "clientOutput": null,
+  "siblings": [],
+  "defaults": [
+    "default_app.properties",
+    "default_derby.properties"
+  ],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/tools/ij7.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

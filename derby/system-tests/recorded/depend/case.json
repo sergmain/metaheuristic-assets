@@ -1,0 +1,14 @@
+{
+  "name": "depend",
+  "input": "depend.sql",
+  "output": "depend.out",
+  "clientOutput": null,
+  "siblings": [],
+  "defaults": [
+    "default_app.properties",
+    "default_derby.properties"
+  ],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/lang/depend.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

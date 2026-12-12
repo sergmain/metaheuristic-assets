@@ -1,0 +1,14 @@
+{
+  "name": "ij2",
+  "input": "ij2.sql",
+  "output": "ij2.out",
+  "clientOutput": null,
+  "siblings": [],
+  "defaults": [
+    "default_app.properties",
+    "default_derby.properties"
+  ],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/tools/ij2.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

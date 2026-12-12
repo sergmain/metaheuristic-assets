@@ -1,0 +1,11 @@
+{
+  "name": "schema8",
+  "input": "schema8.sql",
+  "output": "schema8.out",
+  "clientOutput": null,
+  "siblings": [],
+  "defaults": [],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/nist/schema8.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

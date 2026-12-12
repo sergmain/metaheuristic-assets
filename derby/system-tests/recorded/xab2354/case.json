@@ -1,0 +1,16 @@
+{
+  "name": "xab2354",
+  "input": "xab2354.sql",
+  "output": "xab2354.out",
+  "clientOutput": null,
+  "siblings": [
+    "xab2354_sed.properties"
+  ],
+  "defaults": [
+    "default_app.properties",
+    "default_derby.properties"
+  ],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/store/xab2354.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

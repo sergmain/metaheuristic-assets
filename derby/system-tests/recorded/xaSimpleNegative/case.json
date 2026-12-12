@@ -1,0 +1,17 @@
+{
+  "name": "xaSimpleNegative",
+  "input": "xaSimpleNegative.sql",
+  "output": "xaSimpleNegative.out",
+  "clientOutput": null,
+  "siblings": [
+    "xaSimpleNegative_derby.properties",
+    "xaSimpleNegative_sed.properties"
+  ],
+  "defaults": [
+    "default_app.properties",
+    "default_derby.properties"
+  ],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/jdbcapi/xaSimpleNegative.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

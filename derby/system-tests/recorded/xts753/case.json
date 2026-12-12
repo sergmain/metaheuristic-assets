@@ -1,0 +1,11 @@
+{
+  "name": "xts753",
+  "input": "xts753.sql",
+  "output": "xts753.out",
+  "clientOutput": null,
+  "siblings": [],
+  "defaults": [],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/nist/xts753.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

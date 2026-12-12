@@ -1,0 +1,11 @@
+{
+  "name": "xts742",
+  "input": "xts742.sql",
+  "output": "xts742.out",
+  "clientOutput": null,
+  "siblings": [],
+  "defaults": [],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/nist/xts742.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}

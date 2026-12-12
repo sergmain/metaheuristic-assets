@@ -1,0 +1,16 @@
+{
+  "name": "readUncommitted",
+  "input": "readUncommitted.sql",
+  "output": "readUncommitted.out",
+  "clientOutput": null,
+  "siblings": [
+    "readUncommitted_derby.properties"
+  ],
+  "defaults": [
+    "default_app.properties",
+    "default_derby.properties"
+  ],
+  "source": "org.apache.derby.tests/org/apache/derbyTesting/functionTests/tests/store/readUncommitted.sql",
+  "tool": "ij",
+  "harness": "derby-runtest"
+}
