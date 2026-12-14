@@ -147,8 +147,19 @@ an existing file, and writes the path into its report as `templateFile`; a one-l
 `.yaml`/`.yml`/`.json`/`.template` that names no file is refused. A template change therefore needs no new upload -
 the next run reads the file as it is. Template text in the input still works as before.
 
-**The AWS account must be on the paid plan.** On a free-plan account RDS creates an Aurora cluster only with
-express configuration; the first production run (2026-12-04, EC #16289) failed on `DbCluster` with "To use Aurora
+**`10-mh-single.yaml` needs an account on the paid plan.** On a free-plan account RDS creates an Aurora cluster only
+with express configuration; the first production run (2026-12-04, EC #16289) failed on `DbCluster` with "To use Aurora
 clusters with free plan accounts you need to set WithExpressConfiguration. To remove all limitations, upgrade your
 account plan." and the stack rolled back to ROLLBACK_COMPLETE (no cluster, no snapshot). The next run deletes such a
 stack and creates it again by itself.
+
+**On a free-plan account: `11-mh-single-express.yaml`** (same stack name, same parameters, same outputs - the flow is
+unchanged; since 2026-12-14 the Global Variable holds this path). The cluster is created with
+`WithExpressConfiguration` (RDS makes the writer instance itself, default engine version, AWS-owned key, master user
+`postgres`, database `postgres`, at most 4 ACU). Such a cluster starts behind the Aurora internet access gateway, which
+only takes IAM tokens, and CloudFormation has no property to create it in a VPC - so the task's init container
+`db-into-vpc` (aws-cli image, the task role may modify this one cluster) moves it into the stack's private subnets
+(`--enable-vpc-networking --no-enable-internet-access-gateway`) and switches the master user to password
+authentication with the stack's Secrets Manager secret before the MH container starts. Its log stream prefix is
+`db-into-vpc` in `/mhdg-rg/<deployment>/single`. To deploy the paid-plan template again, upload a Global Variable
+holding the path of `10-mh-single.yaml`.
