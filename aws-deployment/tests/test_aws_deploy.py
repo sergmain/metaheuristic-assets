@@ -135,3 +135,31 @@ def test_the_deploy_report_names_the_template_file_and_changes_nothing_when_synt
                                      production=False)
     assert code == 0 and report['templateFile'] == str(template_file)
     assert report['result'] == 'synthetic - would create mhdg-rg-dev-single' and cf.writes == []
+
+
+FAILED_SERVICE = {'LogicalResourceId': 'Service', 'ResourceStatus': 'CREATE_FAILED',
+                  'ResourceStatusReason': 'ECS Deployment Circuit Breaker was triggered'}
+DELETED_VPC = {'LogicalResourceId': 'Vpc', 'ResourceStatus': 'DELETE_COMPLETE', 'ResourceStatusReason': None}
+
+
+def test_a_rolled_back_stack_reports_why_its_create_failed_before_it_is_replaced():
+    cf = FakeCloudFormation(stack_name='mhdg-rg-dev-single', status='ROLLBACK_COMPLETE',
+                            events=[DELETED_VPC, FAILED_SERVICE])
+    log = []
+    report, code = step_deploy_stack(FakeSession(cf), ctx(stack='single', template=TEMPLATE, log=log.append),
+                                     production=False)
+    assert code == 0 and cf.writes == []
+    assert report['previousFailures'] == [{'logicalId': 'Service', 'status': 'CREATE_FAILED',
+                                           'reason': 'ECS Deployment Circuit Breaker was triggered'}]
+    assert any('Service' in line and 'Circuit Breaker' in line for line in log)
+
+
+def test_a_create_that_fails_writes_its_failed_events_to_the_console():
+    cf = FakeCloudFormation(stack_name='mhdg-rg-dev-single', status_after='ROLLBACK_COMPLETE', stack_waiter_fails=True,
+                            events=[DELETED_VPC, FAILED_SERVICE])
+    log = []
+    report, code = step_deploy_stack(FakeSession(cf), ctx(stack='single', template=TEMPLATE, log=log.append),
+                                     production=True)
+    assert code == 1 and report['statusAfter'] == 'ROLLBACK_COMPLETE'
+    assert [f['logicalId'] for f in report['failures']] == ['Service']
+    assert any('Service' in line and 'Circuit Breaker' in line for line in log)

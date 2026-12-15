@@ -35,6 +35,7 @@ CAPABILITIES = ['CAPABILITY_NAMED_IAM']
 HTTP_ATTEMPT_SECONDS = 15
 HTTP_TIMEOUT_SECONDS = 10
 TEMPLATE_FILE_SUFFIXES = ('.yaml', '.yml', '.json', '.template')
+FAILED_EVENTS_LIMIT = 50
 
 
 def stack_name(deployment, suffix):
@@ -111,6 +112,13 @@ def template_source(value):
     return value or '', None
 
 
+def log_failures(log, title, failures):
+    """The failed stack events go to the console as well as into the report: a re-run of the Task resets its outputs,
+    and with them the report, while the Dispatcher keeps the console of every attempt."""
+    for f in failures:
+        log(title + ': ' + str(f.get('logicalId')) + ' ' + str(f.get('status')) + ' - ' + str(f.get('reason')))
+
+
 def step_deploy_stack(session, ctx, production):
     cf = session.client('cloudformation')
     name = stack_name(ctx['deployment'], ctx['stack'])
@@ -122,6 +130,9 @@ def step_deploy_stack(session, ctx, production):
     report['template'] = template_plan(cf, ctx['template'])
     log = ctx['log']
     if status == 'ROLLBACK_COMPLETE':
+        # why the earlier create failed - read before the stack is deleted and created again
+        report['previousFailures'] = failed_events(cf, stack_id or name, FAILED_EVENTS_LIMIT)
+        log_failures(log, 'earlier create failed', report['previousFailures'])
         if not production:
             report['result'] = 'synthetic - would delete the failed stack and create it again'
             return report, 0
@@ -153,6 +164,7 @@ def step_deploy_stack(session, ctx, production):
     ok, after, failures = execute_change_set(cf, name, change_set_name, kind, STACK_WAIT)
     report['statusAfter'] = after
     if not ok:
+        log_failures(log, 'failed', failures)
         report.update(failures=failures, result='stack ' + name + ' is ' + str(after) + ' - not completed')
         return report, 1
     report.update(outputs=stack_outputs(cf, name), result='stack ' + name + ' is ' + str(after))
