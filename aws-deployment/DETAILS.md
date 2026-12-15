@@ -153,13 +153,13 @@ clusters with free plan accounts you need to set WithExpressConfiguration. To re
 account plan." and the stack rolled back to ROLLBACK_COMPLETE (no cluster, no snapshot). The next run deletes such a
 stack and creates it again by itself.
 
-**On a free-plan account: `11-mh-single-express.yaml`** (same stack name, same parameters, same outputs - the flow is
-unchanged; since 2026-12-14 the Global Variable holds this path). The cluster is created with
-`WithExpressConfiguration` (RDS makes the writer instance itself, default engine version, AWS-owned key, master user
-`postgres`, database `postgres`, at most 4 ACU). Such a cluster starts behind the Aurora internet access gateway, which
-only takes IAM tokens, and CloudFormation has no property to create it in a VPC - so the task's init container
-`db-into-vpc` (aws-cli image, the task role may modify this one cluster) moves it into the stack's private subnets
-(`--enable-vpc-networking --no-enable-internet-access-gateway`) and switches the master user to password
-authentication with the stack's Secrets Manager secret before the MH container starts. Its log stream prefix is
-`db-into-vpc` in `/mhdg-rg/<deployment>/single`. To deploy the paid-plan template again, upload a Global Variable
-holding the path of `10-mh-single.yaml`.
+**On a free-plan account: `12-mh-single-rds.yaml`** (same stack name, same parameters, same outputs - the flow is
+unchanged; since 2026-12-14 the Global Variable holds this path). It is `10-mh-single.yaml` with the database changed
+from Aurora to one RDS for PostgreSQL instance - `db.t4g.micro`, 20 GB gp2, single-AZ, database `mh`, user `mh_admin`,
+RDS-managed password - which the free plan covers. ⚠️ DeletionPolicy Delete: deleting the stack deletes the database and
+its automated backups, no final snapshot (the deploy role can't delete DB snapshots, so one would stay and be billed).
+To deploy another template, upload a Global Variable holding its path.
+
+`11-mh-single-express.yaml` (Aurora express configuration, moved into the VPC by an init container) is not used: an
+express cluster starts outside any VPC and takes only IAM tokens, CloudFormation can't create it in a VPC, and MH logs
+in with a password.
