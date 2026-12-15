@@ -163,3 +163,19 @@ To deploy another template, upload a Global Variable holding its path.
 `11-mh-single-express.yaml` (Aurora express configuration, moved into the VPC by an init container) is not used: an
 express cluster starts outside any VPC and takes only IAM tokens, CloudFormation can't create it in a VPC, and MH logs
 in with a password.
+
+**Why a create failed - deploy-stack's diagnostics.** A failed create rolls back, and the rollback deletes the ECS
+cluster and the log group: the stopped-task reason and the MH log go with them. So deploy-stack polls the stack itself
+(every 15 s, as the waiter did) and, while it is in progress, reads the STOPPED tasks of the stack's ECS services:
+each one's stop code and reason, every container's exit code and reason, and the last 30 lines of its log streams. Up
+to 5 tasks; they go into the report as `stoppedTasks` and onto the console. The failed stack events go onto the console
+too, and a ROLLBACK_COMPLETE stack found before a run is reported (`previousFailures`) before it is deleted and created
+again - a re-run of the Task resets its report, while the Dispatcher keeps the console of every attempt.
+
+**Permissions:** the diagnostics need what `00-deploy-iam.yaml` gained on 2026-12-14 (statements
+DeploymentDiagnosticsTasks: `ecs:ListTasks`, `ecs:DescribeTasks`; DeploymentDiagnosticsLogs: `logs:DescribeLogStreams`,
+`logs:GetLogEvents` on `/mhdg-rg/*`) - one aws-prepare-env production run with `AWS_BOOTSTRAP_AUTH`. With an older
+`mh-deploy-iam` the deployment runs as before and the console says once that stopped tasks are not readable.
+
+The first production run of `12-mh-single-rds.yaml` (2026-12-14, EC #16362) failed on `Service`: "ECS Deployment Circuit
+Breaker was triggered" - the MH task kept stopping; why was not readable then, which is what the diagnostics are for.

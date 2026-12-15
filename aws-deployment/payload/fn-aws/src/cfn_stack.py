@@ -4,6 +4,8 @@
 # A missing stack is found by listing, not by describing: describe_stacks answers a missing name with an error
 # whose only marker is its message text.
 
+import time
+
 from botocore.exceptions import WaiterError
 
 TEMPLATE_BODY_LIMIT = 51_200
@@ -15,6 +17,9 @@ LIVE_STATUSES = [
     'UPDATE_ROLLBACK_FAILED', 'UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS', 'UPDATE_ROLLBACK_COMPLETE',
     'REVIEW_IN_PROGRESS', 'IMPORT_IN_PROGRESS', 'IMPORT_COMPLETE', 'IMPORT_ROLLBACK_IN_PROGRESS',
     'IMPORT_ROLLBACK_FAILED', 'IMPORT_ROLLBACK_COMPLETE']
+
+# The status an executed change set ends in when it went through.
+COMPLETE = {'CREATE': 'CREATE_COMPLETE', 'UPDATE': 'UPDATE_COMPLETE'}
 
 # Statuses an UPDATE change set is accepted in.
 UPDATABLE = {'CREATE_COMPLETE', 'UPDATE_COMPLETE', 'UPDATE_ROLLBACK_COMPLETE', 'IMPORT_COMPLETE',
@@ -140,10 +145,29 @@ def failed_events(cf, stack_name, limit=20):
             for e in events if str(e.get('ResourceStatus', '')).endswith('FAILED')][:limit]
 
 
-def execute_change_set(cf, stack_name, name, kind, wait_config):
+def wait_observing(cf, stack_name, kind, wait_config, observe, sleep=time.sleep):
+    """The waiter's polling, with `observe` called at every round: for what can be read only while the stack is still
+    in progress - a failed create rolls back and deletes it. (reached the COMPLETE status, the last status read)"""
+    status = None
+    for attempt in range(wait_config['MaxAttempts']):
+        status = stack_status(cf, stack_name)
+        observe()
+        if status == COMPLETE[kind]:
+            return True, status
+        if status is None or not status.endswith('_IN_PROGRESS'):
+            return False, status
+        if attempt + 1 < wait_config['MaxAttempts']:
+            sleep(wait_config['Delay'])
+    return False, status
+
+
+def execute_change_set(cf, stack_name, name, kind, wait_config, observe=None, sleep=time.sleep):
     """(ok, status after, failed events). A waiter that gives up is not ok: the status says whether the stack is still
-    in progress or failed."""
+    in progress or failed. With `observe`, the stack is polled here and `observe` is called at every round."""
     cf.execute_change_set(StackName=stack_name, ChangeSetName=name)
+    if observe is not None:
+        ok, after = wait_observing(cf, stack_name, kind, wait_config, observe, sleep)
+        return (True, after, []) if ok else (False, after, failed_events(cf, stack_name))
     waiter = 'stack_create_complete' if kind == 'CREATE' else 'stack_update_complete'
     try:
         cf.get_waiter(waiter).wait(StackName=stack_name, WaiterConfig=wait_config)

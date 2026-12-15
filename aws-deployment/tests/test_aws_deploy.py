@@ -1,6 +1,10 @@
 import pytest
 
-from aws_deploy import deploy_parameters, step_deploy_stack, step_http_check, step_upload_artifact, template_source
+from botocore.exceptions import ClientError
+
+from aws_deploy import (EcsDiagnostics, deploy_parameters, step_deploy_stack, step_http_check, step_upload_artifact,
+                        template_source)
+from cfn_stack import execute_change_set
 from fakes import FakeCloudFormation, FakeSession
 
 LOG = []
@@ -163,3 +167,140 @@ def test_a_create_that_fails_writes_its_failed_events_to_the_console():
     assert code == 1 and report['statusAfter'] == 'ROLLBACK_COMPLETE'
     assert [f['logicalId'] for f in report['failures']] == ['Service']
     assert any('Service' in line and 'Circuit Breaker' in line for line in log)
+
+
+class SteppingCloudFormation(FakeCloudFormation):
+    """Reports the next status of `statuses` at every status read after the change set was executed."""
+
+    def __init__(self, statuses, **kw):
+        super().__init__(**kw)
+        self.statuses = list(statuses)
+
+    def get_paginator(self, name):
+        if self.statuses and any(w[0] == 'execute_change_set' for w in self.writes):
+            self.status = self.statuses.pop(0)
+        return super().get_paginator(name)
+
+
+def test_a_stack_wait_with_an_observer_calls_it_every_round_until_the_stack_ends():
+    cf = SteppingCloudFormation(['CREATE_IN_PROGRESS', 'CREATE_IN_PROGRESS', 'ROLLBACK_IN_PROGRESS', 'ROLLBACK_COMPLETE'],
+                                stack_name='s', events=[FAILED_SERVICE])
+    rounds, sleeps = [], []
+    ok, after, failures = execute_change_set(cf, 's', 'cs', 'CREATE', {'Delay': 15, 'MaxAttempts': 10},
+                                             observe=lambda: rounds.append(1), sleep=sleeps.append)
+    assert not ok and after == 'ROLLBACK_COMPLETE' and [f['logicalId'] for f in failures] == ['Service']
+    assert len(rounds) == 4 and sleeps == [15, 15, 15]
+
+
+def test_a_stack_wait_with_an_observer_ends_ok_on_the_complete_status():
+    cf = SteppingCloudFormation(['UPDATE_IN_PROGRESS', 'UPDATE_COMPLETE_CLEANUP_IN_PROGRESS', 'UPDATE_COMPLETE'],
+                                stack_name='s', status='CREATE_COMPLETE')
+    ok, after, failures = execute_change_set(cf, 's', 'cs', 'UPDATE', {'Delay': 15, 'MaxAttempts': 10},
+                                             observe=lambda: None, sleep=lambda s: None)
+    assert ok and after == 'UPDATE_COMPLETE' and failures == []
+
+
+SERVICE_ARN = 'arn:aws:ecs:us-west-1:111122223333:service/mhdg-rg-dev-single/mh'
+STACK_RESOURCES = [{'LogicalResourceId': 'Service', 'ResourceType': 'AWS::ECS::Service', 'PhysicalResourceId': SERVICE_ARN},
+                   {'LogicalResourceId': 'LogGroup', 'ResourceType': 'AWS::Logs::LogGroup',
+                    'PhysicalResourceId': '/mhdg-rg/dev/single'}]
+STOPPED_TASK = {'taskArn': 'arn:aws:ecs:us-west-1:111122223333:task/mhdg-rg-dev-single/abc123', 'lastStatus': 'STOPPED',
+                'stopCode': 'EssentialContainerExited', 'stoppedReason': 'Essential container in task exited',
+                'containers': [{'name': 'fetch-jar', 'exitCode': 0}, {'name': 'mh', 'exitCode': 1}]}
+STOPPING_TASK = {'taskArn': 'arn:aws:ecs:us-west-1:111122223333:task/mhdg-rg-dev-single/def456',
+                 'lastStatus': 'DEPROVISIONING', 'stoppedReason': 'Essential container in task exited', 'containers': []}
+
+
+class FakeEcs:
+    def __init__(self, tasks=(), error=None):
+        self.tasks = list(tasks)
+        self.error = error
+        self.calls = []
+
+    def list_tasks(self, **kwargs):
+        self.calls.append(('list_tasks', kwargs))
+        if self.error:
+            raise self.error
+        return {'taskArns': [t['taskArn'] for t in self.tasks]}
+
+    def describe_tasks(self, cluster, tasks):
+        self.calls.append(('describe_tasks', cluster, tasks))
+        return {'tasks': [t for t in self.tasks if t['taskArn'] in tasks]}
+
+
+class FakeLogs:
+    def describe_log_streams(self, **kwargs):
+        return {'logStreams': [{'logStreamName': 'mh/mh/abc123'}, {'logStreamName': 'fetch-jar/fetch-jar/abc123'},
+                               {'logStreamName': 'mh/mh/zzz999'}]}
+
+    def get_log_events(self, logGroupName, logStreamName, **kwargs):
+        if logStreamName == 'mh/mh/abc123':
+            return {'events': [{'message': 'Starting MetaheuristicApplication'},
+                               {'message': 'APPLICATION FAILED TO START\n'}]}
+        return {'events': [{'message': 'download: s3://b/k to app/mh.jar'}]}
+
+
+class DiagSession:
+    def __init__(self, ecs, logs=None):
+        self.clients = {'ecs': ecs, 'logs': logs or FakeLogs()}
+
+    def client(self, name):
+        return self.clients[name]
+
+
+def test_stopped_tasks_of_the_stack_service_are_recorded_once_with_their_reason_and_log_tail():
+    cf = FakeCloudFormation(stack_name='mhdg-rg-dev-single', resources=STACK_RESOURCES)
+    ecs = FakeEcs([STOPPED_TASK, STOPPING_TASK])
+    log = []
+    diagnostics = EcsDiagnostics(DiagSession(ecs), cf, 'mhdg-rg-dev-single', log.append)
+    diagnostics.observe()
+    diagnostics.observe()
+    assert ecs.calls[0] == ('list_tasks', {'cluster': 'mhdg-rg-dev-single', 'serviceName': 'mh', 'desiredStatus': 'STOPPED'})
+    assert len(diagnostics.records) == 1
+    record = diagnostics.records[0]
+    assert record['task'] == 'abc123' and record['stopCode'] == 'EssentialContainerExited'
+    assert record['stoppedReason'] == 'Essential container in task exited'
+    assert record['containers'] == [{'name': 'fetch-jar', 'exitCode': 0, 'reason': None},
+                                    {'name': 'mh', 'exitCode': 1, 'reason': None}]
+    assert record['logTail']['mh/mh/abc123'] == ['Starting MetaheuristicApplication', 'APPLICATION FAILED TO START']
+    assert set(record['logTail']) == {'mh/mh/abc123', 'fetch-jar/fetch-jar/abc123'}
+    assert any('abc123' in line and 'Essential container' in line for line in log)
+    assert any('APPLICATION FAILED TO START' in line for line in log)
+
+
+def test_diagnostics_that_are_refused_are_noted_once_and_do_not_fail_the_step():
+    denied = ClientError({'Error': {'Code': 'AccessDeniedException', 'Message': 'not authorized'}}, 'ListTasks')
+    cf = FakeCloudFormation(stack_name='mhdg-rg-dev-single', resources=STACK_RESOURCES)
+    log = []
+    diagnostics = EcsDiagnostics(DiagSession(FakeEcs(error=denied)), cf, 'mhdg-rg-dev-single', log.append)
+    diagnostics.observe()
+    diagnostics.observe()
+    assert diagnostics.records == []
+    assert len([line for line in log if 'AccessDeniedException' in line]) == 1
+
+
+def test_a_cluster_already_deleted_by_the_rollback_is_not_an_error():
+    gone = ClientError({'Error': {'Code': 'ClusterNotFoundException', 'Message': 'Cluster not found.'}}, 'ListTasks')
+    cf = FakeCloudFormation(stack_name='mhdg-rg-dev-single', resources=STACK_RESOURCES)
+    log = []
+    diagnostics = EcsDiagnostics(DiagSession(FakeEcs(error=gone)), cf, 'mhdg-rg-dev-single', log.append)
+    diagnostics.observe()
+    assert diagnostics.records == [] and log == []
+
+
+def test_a_failed_create_reports_the_stopped_tasks_seen_while_it_was_in_progress():
+    cf = SteppingCloudFormation(['CREATE_IN_PROGRESS', 'ROLLBACK_COMPLETE'], stack_name='mhdg-rg-dev-single',
+                                resources=STACK_RESOURCES, events=[FAILED_SERVICE])
+    session = FakeSession(cf)
+    session.client = DiagSessionWithCf(cf, FakeEcs([STOPPED_TASK])).client
+    log = []
+    report, code = step_deploy_stack(session, ctx(stack='single', template=TEMPLATE, log=log.append), production=True,
+                                     sleep=lambda s: None)
+    assert code == 1 and report['statusAfter'] == 'ROLLBACK_COMPLETE'
+    assert [t['task'] for t in report['stoppedTasks']] == ['abc123']
+
+
+class DiagSessionWithCf(DiagSession):
+    def __init__(self, cf, ecs):
+        super().__init__(ecs)
+        self.clients['cloudformation'] = cf

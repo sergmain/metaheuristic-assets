@@ -28,7 +28,7 @@ class FakeCloudFormation:
     set has been executed."""
 
     def __init__(self, stack_name='mh-deploy-iam', status=None, status_after='CREATE_COMPLETE', change_set=None,
-                 outputs=None, summary=None, stack_waiter_fails=False, events=None):
+                 outputs=None, summary=None, stack_waiter_fails=False, events=None, resources=None):
         self.stack_name = stack_name
         self.status = status
         self.status_after = status_after
@@ -45,6 +45,7 @@ class FakeCloudFormation:
             'Parameters': [{'ParameterKey': 'DeployerUserName'}]}
         self.stack_waiter = FakeWaiter(fail=stack_waiter_fails)
         self.events = events or []
+        self.resources = resources or []
         self.writes = []
 
     # reads
@@ -66,6 +67,9 @@ class FakeCloudFormation:
 
     def describe_stack_events(self, **kwargs):
         return {'StackEvents': self.events}
+
+    def describe_stack_resources(self, **kwargs):
+        return {'StackResources': self.resources}
 
     def get_waiter(self, name):
         return FakeWaiter() if name == 'change_set_create_complete' else self.stack_waiter

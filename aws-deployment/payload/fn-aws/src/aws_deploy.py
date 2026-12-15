@@ -36,6 +36,9 @@ HTTP_ATTEMPT_SECONDS = 15
 HTTP_TIMEOUT_SECONDS = 10
 TEMPLATE_FILE_SUFFIXES = ('.yaml', '.yml', '.json', '.template')
 FAILED_EVENTS_LIMIT = 50
+STOPPED_TASKS_LIMIT = 5
+LOG_TAIL_LINES = 30
+LOG_STREAMS_SCANNED = 50
 
 
 def stack_name(deployment, suffix):
@@ -112,6 +115,105 @@ def template_source(value):
     return value or '', None
 
 
+class EcsDiagnostics:
+    """Why the tasks of the stack's ECS services stopped, read while the stack is still in progress: a failed create
+    rolls back and deletes the cluster and the log group, and with them the only record of it. Each stopped task is
+    recorded once - its stop code and reason, each container's exit code and reason, the tail of its log streams -
+    and written to the console. Read-only. A read that is refused is noted once and the deployment goes on without
+    it; a cluster or a log group the rollback has already deleted is not an error."""
+
+    def __init__(self, session, cf, stack_name, log):
+        self.session = session
+        self.cf = cf
+        self.stack_name = stack_name
+        self.log = log
+        self.records = []
+        self.seen = set()
+        self.refused = False
+
+    def observe(self):
+        from botocore.exceptions import BotoCoreError, ClientError
+        if self.refused or len(self.records) >= STOPPED_TASKS_LIMIT:
+            return
+        try:
+            services, groups = self.targets()
+            for service_arn in services:
+                self.observe_service(service_arn, groups)
+        except ClientError as e:
+            code = e.response.get('Error', {}).get('Code', '')
+            if 'AccessDenied' in code or code in ('UnauthorizedOperation', 'UnauthorizedException'):
+                self.refused = True
+                self.log('stopped tasks not readable: ' + code + ' - ' + str(e))
+        except BotoCoreError:
+            pass  # a transient failure of one round; the next round reads again
+
+    def targets(self):
+        """(ECS service ARNs, log group names) of the stack's resources that exist by now."""
+        services, groups = [], []
+        for r in self.cf.describe_stack_resources(StackName=self.stack_name).get('StackResources', []):
+            physical = r.get('PhysicalResourceId')
+            if not physical:
+                continue
+            if r.get('ResourceType') == 'AWS::ECS::Service' and ':service/' in physical:
+                services.append(physical)
+            elif r.get('ResourceType') == 'AWS::Logs::LogGroup':
+                groups.append(physical)
+        return services, groups
+
+    def observe_service(self, service_arn, groups):
+        from botocore.exceptions import ClientError
+        cluster, service = service_arn.split(':service/', 1)[1].split('/', 1)
+        ecs = self.session.client('ecs')
+        try:
+            arns = ecs.list_tasks(cluster=cluster, serviceName=service, desiredStatus='STOPPED').get('taskArns', [])
+            arns = [a for a in arns if a not in self.seen][:STOPPED_TASKS_LIMIT]
+            tasks = ecs.describe_tasks(cluster=cluster, tasks=arns).get('tasks', []) if arns else []
+        except ClientError as e:
+            if e.response.get('Error', {}).get('Code') in ('ClusterNotFoundException', 'ServiceNotFoundException'):
+                return  # deleted by the rollback
+            raise
+        for task in tasks:
+            # a task still stopping has no final exit codes yet - it is read again at the next round
+            if task.get('lastStatus') == 'STOPPED' and len(self.records) < STOPPED_TASKS_LIMIT:
+                self.seen.add(task['taskArn'])
+                self.record(task, groups)
+
+    def record(self, task, groups):
+        task_id = task['taskArn'].rsplit('/', 1)[-1]
+        containers = [{'name': c.get('name'), 'exitCode': c.get('exitCode'), 'reason': c.get('reason')}
+                      for c in task.get('containers', [])]
+        entry = {'task': task_id, 'stopCode': task.get('stopCode'), 'stoppedReason': task.get('stoppedReason'),
+                 'containers': containers, 'logTail': self.log_tail(task_id, groups)}
+        self.records.append(entry)
+        self.log('task ' + task_id + ' stopped: ' + str(entry['stopCode']) + ' - ' + str(entry['stoppedReason']))
+        for c in containers:
+            self.log('  container ' + str(c['name']) + ': exit code ' + str(c['exitCode'])
+                     + (' - ' + c['reason'] if c['reason'] else ''))
+        for stream, lines in entry['logTail'].items():
+            self.log('  log ' + stream + ':')
+            for line in lines:
+                self.log('    ' + line)
+
+    def log_tail(self, task_id, groups):
+        """{stream name: its last lines} of the streams of this task - an awslogs stream ends with the task id."""
+        from botocore.exceptions import BotoCoreError, ClientError
+        tails = {}
+        logs = self.session.client('logs')
+        for group in groups:
+            try:
+                streams = logs.describe_log_streams(logGroupName=group, orderBy='LastEventTime', descending=True,
+                                                    limit=LOG_STREAMS_SCANNED).get('logStreams', [])
+                for stream in streams:
+                    name = stream['logStreamName']
+                    if name.endswith('/' + task_id):
+                        events = logs.get_log_events(logGroupName=group, logStreamName=name, limit=LOG_TAIL_LINES,
+                                                     startFromHead=False).get('events', [])
+                        tails[name] = [e.get('message', '').rstrip() for e in events]
+            except (ClientError, BotoCoreError) as e:
+                tails[group + ' (not readable)'] = [str(e)]
+        return tails
+
+
 def log_failures(log, title, failures):
     """The failed stack events go to the console as well as into the report: a re-run of the Task resets its outputs,
     and with them the report, while the Dispatcher keeps the console of every attempt."""
@@ -119,7 +221,7 @@ def log_failures(log, title, failures):
         log(title + ': ' + str(f.get('logicalId')) + ' ' + str(f.get('status')) + ' - ' + str(f.get('reason')))
 
 
-def step_deploy_stack(session, ctx, production):
+def step_deploy_stack(session, ctx, production, sleep=time.sleep):
     cf = session.client('cloudformation')
     name = stack_name(ctx['deployment'], ctx['stack'])
     params = deploy_parameters(ctx)
@@ -161,8 +263,12 @@ def step_deploy_stack(session, ctx, production):
         report['result'] = 'change set ' + str(change_set.get('Status')) + ': ' + str(change_set.get('StatusReason'))
         return report, 1
     report['changes'] = change_lines(change_set)
-    ok, after, failures = execute_change_set(cf, name, change_set_name, kind, STACK_WAIT)
+    diagnostics = EcsDiagnostics(session, cf, name, log)
+    ok, after, failures = execute_change_set(cf, name, change_set_name, kind, STACK_WAIT, observe=diagnostics.observe,
+                                             sleep=sleep)
     report['statusAfter'] = after
+    if diagnostics.records:
+        report['stoppedTasks'] = diagnostics.records
     if not ok:
         log_failures(log, 'failed', failures)
         report.update(failures=failures, result='stack ' + name + ' is ' + str(after) + ' - not completed')
