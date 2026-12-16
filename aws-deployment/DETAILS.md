@@ -179,3 +179,63 @@ DeploymentDiagnosticsTasks: `ecs:ListTasks`, `ecs:DescribeTasks`; DeploymentDiag
 
 The first production run of `12-mh-single-rds.yaml` (2026-12-14, EC #16362) failed on `Service`: "ECS Deployment Circuit
 Breaker was triggered" - the MH task kept stopping; why was not readable then, which is what the diagnostics are for.
+
+## D. People through IAM Identity Center (plan 079, Phase 19)
+
+On AWS, people sign in to MH through IAM Identity Center as a SAML 2.0 identity provider; MH is the service provider
+(module `mh-3a-sso`, unchanged for Identity Center). Nothing of this is a flow yet: the steps are a person's, in the
+customer's account.
+
+**1. The kind of Identity Center instance - check it first.** A customer managed SAML 2.0 application needs an
+**organization instance**. AWS's comparison of the two kinds lists "SAML 2.0 customer managed applications": Yes for
+an organization instance, No for an account instance
+(https://docs.aws.amazon.com/singlesignon/latest/userguide/identity-center-instances.html; checked 2026-12-15). An
+organization instance is the one enabled in the AWS Organizations management account. A check derived from that (not
+an AWS-documented command for the purpose):
+
+    aws sso-admin list-instances                  # OwnerAccountId of the instance
+    aws organizations describe-organization       # MasterAccountId of the organization
+
+Equal: an organization instance - go on. Different, or the account is in no organization: an account instance, which
+cannot hold MH's application - the customer needs an organization instance (or another SAML 2.0 identity provider).
+
+**2. The application, in the Identity Center console** (customer managed application, SAML 2.0 - AWS's steps:
+https://docs.aws.amazon.com/singlesignon/latest/userguide/customermanagedapps-saml2-setup.html):
+
+| setting | value |
+|---|---|
+| application ACS URL | `<MH base URL>/login/saml2/sso/<provider id>` |
+| application SAML audience (entity ID) | `<MH base URL>/saml2/service-provider-metadata/<provider id>` |
+| attribute mapping `Subject` | `${user:email}`, format `emailAddress` - MH keys accounts by e-mail |
+| attribute mapping `groups` | `${user:groups}` - Identity Store group IDs, not the groups' names |
+| assigned users / groups | the people who may sign in to MH |
+
+`<provider id>` is MH's `MH_SSO_PROVIDER.ID` of this provider: on an empty MH database the bootstrap stores its
+providers as 1, 2, ... in key order; otherwise read it from `GET /rest/v1/dispatcher/sso/providers` or the
+`SSO_BOOTSTRAPPED` audit line (`provider=<id>`) and correct the application if it differs. Download the application's
+Identity Center SAML metadata file - MH's input.
+
+**3. The provider in MH.** Either at the first start, by the bootstrap - `SPRING_APPLICATION_JSON` of the Dispatcher's
+task only:
+
+    {"mh":{"3a":{"bootstrap":{"sso":{"providers":{"identity-center":{
+      "metadata":"<base64 of the metadata file>","display-name":"<shown on MH's sign-in page>",
+      "allowed-domains":"<the e-mail domains of the customer's people>",
+      "groups":[{"value":"<Identity Store group ID>","company":"1","roles":"ROLE_MAIN_ADMIN"}]}}}}},
+     "cors-allowed-origins":["<the UI's origin>"]}}
+
+- or later on MH's management pages (Dispatcher - Single sign-on, the management company's admins): add the provider
+  from the metadata file, then map groups. A group's ID: `aws identitystore list-groups --identity-store-id <id>`
+  (field `GroupId`), or - easier - let a person of the group try to sign in: the refused sign-in puts the IDs of their
+  groups on the mappings page, to pick from.
+
+The group mapped to company 1 with `ROLE_MAIN_ADMIN` is the management company's admins - with SSO only, the people
+who manage MH. Other groups map to customer companies (`ROLE_ADMIN`, `ROLE_MANAGER`, `ROLE_OPERATOR`, `ROLE_DATA`).
+
+**Notes.**
+- If the metadata says `WantAuthnRequestsSigned="true"`, MH still sends unsigned AuthnRequests and logs
+  `01.792.030`: MH holds no signing key of a service provider; the assertions are signed by Identity Center.
+- ⚠️ Open (plan 079): a sign-in started on MH's page relies on a session cookie that the identity provider's POST back
+  must carry; MH's cookie has no `SameSite` attribute, and a cross-site POST from Identity Center may arrive without it
+  - then the sign-in is refused as not matching the sent request. A sign-in started from the AWS access portal has no
+  sent request to match. To be settled at the first deployment (plan 079, Phase 24).
