@@ -239,3 +239,63 @@ who manage MH. Other groups map to customer companies (`ROLE_ADMIN`, `ROLE_MANAG
   must carry; MH's cookie has no `SameSite` attribute, and a cross-site POST from Identity Center may arrive without it
   - then the sign-in is refused as not matching the sent request. A sign-in started from the AWS access portal has no
   sent request to match. To be settled at the first deployment (plan 079, Phase 24).
+
+## E. MH with AWS-only 3A (plan 079, Phase 24): `13-mh-single-aws-3a.yaml`
+
+`12-mh-single-rds.yaml` running the AWS jar (`apps/metaheuristic-aws`, `metaheuristic-aws-<version>.jar`): password
+sign-in off, people through Identity Center (section D), machines with their IAM role, the 3A audit as one JSON line per
+event in the stack's log group (filter `{ $.category = "mh.audit" }`). The jar holds no credential - its build checks
+that (Phase 23). Same stack name, network, database and outputs as 12, plus `IamServerId`, `AuditLogFilter`,
+`AcsUrlTemplate`.
+
+**Deployed by `aws-deploy-mh-single-1.3`** (`source-codes/`): 1.2 with one optional input, `stackParameters` - a JSON
+object of the stack's other parameters, passed to deploy-stack. Upload the Global Variable `aws_mh_single_template`
+holding the path of `13-mh-single-aws-3a.yaml` on the Processor's box, and launch with `artifactPath` = the path of the
+AWS jar and, for example:
+
+    stackParameters = {"ProcessorRoleArn": "arn:aws:iam::<account>:role/<Processors' task role>",
+                       "AdminRoleArn": "arn:aws:iam::<account>:role/<the admins' role>",
+                       "SsoMetadataParameter": "/mhdg-rg/<deployment>/sso-metadata",
+                       "SsoAllowedDomains": "<the e-mail domains of the people>",
+                       "SsoAdminGroupId": "<Identity Store group ID of MH's admins>"}
+
+Every one is optional; what is not given is not bootstrapped (the management pages, or the API signed with the admin
+role, add it later). What they become in MH - environment variables of the task, Spring's relaxed binding of
+`mh.3a.bootstrap.*` (checked by starting the AWS jar with exactly those variables, 2026-12-15):
+
+| parameter | MH | value |
+|---|---|---|
+| `ProcessorRoleArn` | `mh.3a.bootstrap.iam.roles[0]` | company 1, `ROLE_SERVER_REST_ACCESS, ROLE_ASSET_REST_ACCESS` |
+| `AdminRoleArn` | `mh.3a.bootstrap.iam.roles[1]` | company 1, `ROLE_MAIN_ADMIN` - break-glass, no password |
+| `IamServerId` | `mh.3a.iam.server-id` | empty: `http://mhdg-rg-<deployment>-single` (stack output `IamServerId`) |
+| `SsoMetadataParameter` | `mh.3a.bootstrap.sso.providers.identitycenter.metadata` | the SSM parameter's value |
+| `SsoDisplayName`, `SsoAllowedDomains` | `...identitycenter.display-name`, `.allowed-domains` | |
+| `SsoAdminGroupId` | `...identitycenter.groups[0]` | company 1, `ROLE_MAIN_ADMIN` |
+
+**The Identity Center metadata goes into SSM first** - base64 of the metadata file is larger than a CloudFormation
+parameter may be (4096 bytes); the task's execution role reads the SSM parameter into the container:
+
+    aws ssm put-parameter --name /mhdg-rg/<deployment>/sso-metadata --type String --tier Advanced \
+        --value "$(base64 -w0 <the application's metadata file>)"
+
+(Advanced tier: up to 8 KB, billed monthly per parameter.) The application's ACS URL is the stack output
+`AcsUrlTemplate` with MH's address and provider id 1 on an empty database (section D, step 2).
+
+**The server ID.** A machine signs `X-MH-Server-ID` = the Dispatcher's URL as its lookup names it, and the Dispatcher
+accepts only its own `mh.3a.iam.server-id`. The single stack's task gets a new public IP with every task, so the default
+is a name, not an address: a client sets the stack output `IamServerId` whatever address it calls. A deployment behind
+a fixed address sets `IamServerId` to that address and the Processors' lookups name it.
+
+**Acceptance (plan 079, Phase 24) - on AWS, a person's:** a request signed with the mapped role gets 200 from a
+protected endpoint, an unsigned one 401; a person assigned to the Identity Center application signs in through the
+access portal and lands in the UI signed in. Locally (H2, 2026-12-15) the AWS jar started with only deployment values,
+answered `/test-index`, refused Basic (401) and an IAM request for a non-STS host (401), and wrote the bootstrap and
+refusal events as JSON lines.
+
+**Open for the first deployment.**
+- `SpringProfiles` as in 12 (`dispatcher,postgresql,disable-check-frontend`) - no licence profile is chosen; the
+  Marketplace one (`aws-lm`) needs the Marketplace account.
+- A Processor on AWS signs with `authType: iam` in its dispatcher lookup; an asset manager entry of the lookup has no
+  auth type yet, so Function downloads from the Dispatcher's asset endpoints would still need a password there.
+- The `SameSite` question of section D.
+- Whether `mh-cfn` may create the execution role's `ssm:GetParameters` statement (00-deploy-iam.yaml).
