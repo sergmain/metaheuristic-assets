@@ -9,17 +9,22 @@
 #                    bucket and key (meta parameters-from-artifact = "<BucketParam>,<KeyParam>"), and the JSON object
 #                    of input parameters if bound
 #   http-check       GET the stack output named by meta url-output until it answers 200 or the wait runs out
+#   iam-check        the deployed Dispatcher (MH with AWS-only 3A) accepts a request signed with this step's IAM role -
+#                    the deploy role, which the stack must map (13-mh-single-aws-3a.yaml: AdminRoleArn) - and refuses one
+#                    without a credential: GET <Dispatcher><meta iam-check-path> -> 200 signed, 401 unsigned
 #
 # State first, like aws_shutdown: a step reads before it acts and skips what is done. A stack left in
 # ROLLBACK_COMPLETE by a failed first create is deleted and created again - it accepts nothing else. Mode is the
 # production input (DAHF): exactly true -> the account is changed; anything else -> synthetic.
 
+import base64
 import hashlib
 import json
 import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from aws_credential import assume_role_session, credential_session
@@ -39,6 +44,13 @@ FAILED_EVENTS_LIMIT = 50
 STOPPED_TASKS_LIMIT = 5
 LOG_TAIL_LINES = 30
 LOG_STREAMS_SCANNED = 50
+# MH's IAM machine authentication (mh-aws, IamSignedRequest): 'Authorization: MH-AWS-IAM <base64 of the JSON
+# {method, url, headers, body}>' of an STS GetCallerIdentity request signed with X-MH-Server-ID among its signed headers
+IAM_SCHEME = 'MH-AWS-IAM'
+SERVER_ID_HEADER = 'X-MH-Server-ID'
+STS_GET_CALLER_IDENTITY = 'Action=GetCallerIdentity&Version=2011-06-15'
+STS_CONTENT_TYPE = 'application/x-www-form-urlencoded; charset=utf-8'
+IAM_ANSWER_CHARS = 2000
 
 
 def stack_name(deployment, suffix):
@@ -297,13 +309,20 @@ def task_public_ips(session, security_group_id):
             if ni.get('Association', {}).get('PublicIp')]
 
 
-def step_http_check(session, ctx, production, get=http_get, sleep=time.sleep, ips=task_public_ips):
+def deployed_outputs(session, ctx):
+    """The stack's outputs - from the deploy report when it carries them, else read from the stack; {} when there is no
+    stack."""
     outputs = (ctx.get('deployReport') or {}).get('outputs') or {}
     if not outputs:
         cf = session.client('cloudformation')
         name = stack_name(ctx['deployment'], ctx['stack'])
         status, _ = stack_summary(cf, name)
         outputs = stack_outputs(cf, name) if status else {}
+    return outputs
+
+
+def step_http_check(session, ctx, production, get=http_get, sleep=time.sleep, ips=task_public_ips):
+    outputs = deployed_outputs(session, ctx)
     url = outputs.get(ctx['urlOutput'])
     if not url:
         result = 'skip - no stack output ' + ctx['urlOutput'] + ' (nothing deployed)'
@@ -335,7 +354,82 @@ def step_http_check(session, ctx, production, get=http_get, sleep=time.sleep, ip
     return report, 0 if not production else 1
 
 
-STEPS = {'upload-artifact': step_upload_artifact, 'deploy-stack': step_deploy_stack, 'http-check': step_http_check}
+def sts_endpoint(region):
+    """The regional STS endpoint, in the form MH compares (mh.3a.iam.sts-endpoint's default)."""
+    return 'https://sts.' + region + '.amazonaws.com/'
+
+
+def signed_caller_identity(credentials, region, server_id):
+    """The value after 'MH-AWS-IAM ' of MH's Authorization header: base64 of the JSON {method, url, headers, body} of an
+    STS GetCallerIdentity request signed (SigV4, service sts) with these credentials, X-MH-Server-ID = server_id among
+    the signed headers - what MH's Processor builds (IamDispatcherCredentialProvider). The Dispatcher sends it on to its
+    regional STS endpoint and learns from STS's answer who signed it; no secret travels. Host is signed, not sent: the
+    Dispatcher's HTTP client sets it from the URL."""
+    from botocore.auth import SigV4Auth
+    from botocore.awsrequest import AWSRequest
+    url = sts_endpoint(region)
+    request = AWSRequest(method='POST', url=url, data=STS_GET_CALLER_IDENTITY,
+                         headers={'Content-Type': STS_CONTENT_TYPE, SERVER_ID_HEADER: server_id})
+    SigV4Auth(credentials, 'sts', region).add_auth(request)
+    signed = {'method': 'POST', 'url': url, 'headers': {name: [value] for name, value in request.headers.items()},
+              'body': STS_GET_CALLER_IDENTITY}
+    return base64.b64encode(json.dumps(signed).encode('utf-8')).decode('ascii')
+
+
+def dispatcher_url(check_url, path):
+    """The check URL's scheme and host:port with another path."""
+    parts = urllib.parse.urlsplit(check_url)
+    return parts.scheme + '://' + parts.netloc + path
+
+
+def mh_get(url, authorization):
+    """(status code or None, the answer: its body for 2xx, WWW-Authenticate or the reason otherwise)."""
+    headers = {'Accept': 'application/json'}
+    if authorization:
+        headers['Authorization'] = authorization
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=HTTP_TIMEOUT_SECONDS) as answer:
+            return answer.status, answer.read(IAM_ANSWER_CHARS).decode('utf-8', 'replace')
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers.get('WWW-Authenticate') or str(e.reason)
+    except (urllib.error.URLError, OSError) as e:
+        return None, str(e)
+
+
+def step_iam_check(session, ctx, production, get=mh_get, ips=task_public_ips):
+    """GET <Dispatcher><iam-check-path> twice: without a credential (expected 401) and signed with the IAM role of this
+    step's session (expected 200) - the role must be mapped in MH with a role the path allows. The server ID signed is
+    the stack output named by meta server-id-output (IamServerId). Synthetic: the request is signed, nothing is sent -
+    an accepted request makes MH record the role's external account."""
+    outputs = deployed_outputs(session, ctx)
+    template, server_id = outputs.get(ctx['urlOutput']), outputs.get(ctx['serverIdOutput'])
+    missing = [n for n, v in ((ctx['urlOutput'], template), (ctx['serverIdOutput'], server_id)) if not v]
+    if missing:
+        return {'result': 'skip - no stack output ' + ', '.join(missing) + ' (nothing deployed)'}, 0 if not production else 1
+    group = outputs.get(ctx['ipFromOutput']) if ctx.get('ipFromOutput') else None
+    found = ips(session, group) if group else []
+    if group and not found:
+        return {'result': 'no task with a public IP'}, 0 if not production else 1
+    url = dispatcher_url(template.replace('{ip}', found[0]) if found else template, ctx['iamPath'])
+    region = session.region_name
+    header = IAM_SCHEME + ' ' + signed_caller_identity(session.get_credentials().get_frozen_credentials(), region,
+                                                       server_id)
+    report = {'url': url, 'serverId': server_id, 'stsEndpoint': sts_endpoint(region)}
+    if not production:
+        report['result'] = 'synthetic - signed GetCallerIdentity for ' + server_id + ', would GET ' + url
+        return report, 0
+    unsigned_status, unsigned_answer = get(url, None)
+    signed_status, signed_answer = get(url, header)
+    report.update(unsigned={'status': unsigned_status, 'answer': str(unsigned_answer)[:200]},
+                  signed={'status': signed_status, 'answer': str(signed_answer)[:IAM_ANSWER_CHARS]})
+    ok = signed_status == 200 and unsigned_status == 401
+    report['result'] = ('signed 200, unsigned 401 - ' if ok else 'NOT AS EXPECTED - signed ' + str(signed_status)
+                        + ', unsigned ' + str(unsigned_status) + ' - ') + url
+    return report, 0 if ok else 1
+
+
+STEPS = {'upload-artifact': step_upload_artifact, 'deploy-stack': step_deploy_stack, 'http-check': step_http_check,
+         'iam-check': step_iam_check}
 
 
 def execute_step(step, session, ctx, production):
@@ -391,6 +485,11 @@ def run(task, credential):
         ctx.update(deployReport=optional_json('deploy-report'), urlOutput=require_meta(metas, 'url-output'),
                    ipFromOutput=meta_value(metas, 'ip-from-output'),
                    waitSeconds=int(meta_value(metas, 'wait-seconds') or 900))
+    elif step == 'iam-check':
+        ctx.update(deployReport=optional_json('deploy-report'), urlOutput=require_meta(metas, 'url-output'),
+                   ipFromOutput=meta_value(metas, 'ip-from-output'),
+                   serverIdOutput=meta_value(metas, 'server-id-output') or 'IamServerId',
+                   iamPath=require_meta(metas, 'iam-check-path'))
     region = required('region')
     deploy_role = required('deploy-role-arn')
     production = is_production(read_input(task, 'production'))

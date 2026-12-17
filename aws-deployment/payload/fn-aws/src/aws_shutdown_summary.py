@@ -91,7 +91,7 @@ def summarize(named_reports, title='AWS shutdown'):
         lines.append(_title(name, report) + ': ' + str(report.get('result')))
         lines.extend(_details(report))
     last = named_reports[-1][1]
-    lines += ['', 'outcome: ' + (str(last.get('result')) if last and last.get('step') in ('verify', 'http-check')
+    lines += ['', 'outcome: ' + (str(last.get('result')) if last and last.get('step') in ('verify', 'http-check', 'iam-check')
                                  else 'not verified - the last step left no report')]
     return '\n'.join(lines) + '\n'
 
