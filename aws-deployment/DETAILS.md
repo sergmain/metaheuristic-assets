@@ -273,12 +273,12 @@ role, add it later). What they become in MH - environment variables of the task,
 
 | parameter | MH | value |
 |---|---|---|
-| `ProcessorRoleArn` | `mh.3a.bootstrap.iam.roles[0]` | company 1, `ROLE_SERVER_REST_ACCESS, ROLE_ASSET_REST_ACCESS` |
-| `AdminRoleArn` | `mh.3a.bootstrap.iam.roles[1]`, `roles[0]` without `ProcessorRoleArn` | company 1, `ROLE_MAIN_ADMIN` - break-glass, no password |
+| `ProcessorRoleArn` | `mh.3a.bootstrap.iam.roles.processor` | company 1, `ROLE_SERVER_REST_ACCESS, ROLE_ASSET_REST_ACCESS` |
+| `AdminRoleArn` | `mh.3a.bootstrap.iam.roles.admin` | company 1, `ROLE_MAIN_ADMIN` - break-glass, no password |
 | `IamServerId` | `mh.3a.iam.server-id` | empty: `http://mhdg-rg-<deployment>-single` (stack output `IamServerId`) |
 | `SsoMetadataParameter` | `mh.3a.bootstrap.sso.providers.identitycenter.metadata` | the SSM parameter's value |
 | `SsoDisplayName`, `SsoAllowedDomains` | `...identitycenter.display-name`, `.allowed-domains` | |
-| `SsoAdminGroupId` | `...identitycenter.groups[0]` | company 1, `ROLE_MAIN_ADMIN` |
+| `SsoAdminGroupId` | `...identitycenter.groups.admins` | company 1, `ROLE_MAIN_ADMIN` |
 
 **The Identity Center metadata goes into SSM first** - base64 of the metadata file is larger than a CloudFormation
 parameter may be (4096 bytes); the task's execution role reads the SSM parameter into the container:
@@ -334,6 +334,8 @@ stack the deploy role is MH's management admin; a deployment for anybody else ma
 `roles[1]` with no `roles[0]`; Spring doesn't bind a list with a gap, so the Dispatcher failed at startup ('Failed to
 bind properties under mh.3a.bootstrap.iam.roles') and the stack update rolled back (EC #16372). Now `AdminRoleArn` takes
 `roles[0]` when `ProcessorRoleArn` is empty; checked by starting the AWS jar with each form.
+Superseded the same day: the bootstrap's entries are named, not numbered (MH plan-079; template 13 sets
+`..._IAM_ROLES_PROCESSOR_*`, `..._IAM_ROLES_ADMIN_*`, `..._GROUPS_ADMINS_*`), so any one may be left out.
 
 **Identity Center stays off on this account (decision 2026-12-17).** An organization instance - the one a customer
 managed SAML 2.0 application needs - requires an AWS Organization, and creating one upgrades a free-tier account to the
