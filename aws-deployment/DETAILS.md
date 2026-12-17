@@ -235,6 +235,14 @@ who manage MH. Other groups map to customer companies (`ROLE_ADMIN`, `ROLE_MANAG
 **Notes.**
 - If the metadata says `WantAuthnRequestsSigned="true"`, MH still sends unsigned AuthnRequests and logs
   `01.792.030`: MH holds no signing key of a service provider; the assertions are signed by Identity Center.
+- Unsigned AuthnRequests are the decision (2026-12-17), and Identity Center doesn't need more: AWS states that IAM
+  Identity Center does not validate signatures of incoming SAML authentication requests
+  (https://docs.aws.amazon.com/singlesignon/latest/userguide/customermanagedapps-saml2-oauth2.html; checked
+  2026-12-17). Keycloak, which can demand signed requests, is for developing and testing the SPI locally only.
+- `ROLE_MAIN_ADMIN` stays grantable to a group of company 1 (decision 2026-12-17): who is in that group is the
+  customer's own configuration, run by its staff.
+- ❓ Whether Identity Center accepts an `http://` ACS URL (the single stack serves plain HTTP on port 8080) is not
+  stated on AWS's pages (checked 2026-12-17) - seen at the console step.
 - ⚠️ Open (plan 079): a sign-in started on MH's page relies on a session cookie that the identity provider's POST back
   must carry; MH's cookie has no `SameSite` attribute, and a cross-site POST from Identity Center may arrive without it
   - then the sign-in is refused as not matching the sent request. A sign-in started from the AWS access portal has no
@@ -293,8 +301,11 @@ answered `/test-index`, refused Basic (401) and an IAM request for a non-STS hos
 refusal events as JSON lines.
 
 **Open for the first deployment.**
-- `SpringProfiles` as in 12 (`dispatcher,postgresql,disable-check-frontend`) - no licence profile is chosen; the
-  Marketplace one (`aws-lm`) needs the Marketplace account.
+- `SpringProfiles` defaults to `dispatcher,postgresql,disable-check-frontend,internal-lm` (also in 12 since
+  2026-12-17): MH's `LicenseSource` bean exists only under `internal-lm` or `aws-lm`, and without either the Dispatcher
+  fails at startup (`No qualifying bean of type LicenseSource`) - the likely reason the MH task kept stopping in EC
+  #16362. With `internal-lm` and no licence file the AWS jar starts and passes the local checks (11 of 11,
+  2026-12-17). The Marketplace profile (`aws-lm`) needs the Marketplace account.
 - A Processor on AWS signs with `authType: iam` in its dispatcher lookup; an asset manager entry of the lookup has no
   auth type yet, so Function downloads from the Dispatcher's asset endpoints would still need a password there.
 - The `SameSite` question of section D.
