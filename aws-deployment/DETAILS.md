@@ -274,7 +274,7 @@ role, add it later). What they become in MH - environment variables of the task,
 | parameter | MH | value |
 |---|---|---|
 | `ProcessorRoleArn` | `mh.3a.bootstrap.iam.roles[0]` | company 1, `ROLE_SERVER_REST_ACCESS, ROLE_ASSET_REST_ACCESS` |
-| `AdminRoleArn` | `mh.3a.bootstrap.iam.roles[1]` | company 1, `ROLE_MAIN_ADMIN` - break-glass, no password |
+| `AdminRoleArn` | `mh.3a.bootstrap.iam.roles[1]`, `roles[0]` without `ProcessorRoleArn` | company 1, `ROLE_MAIN_ADMIN` - break-glass, no password |
 | `IamServerId` | `mh.3a.iam.server-id` | empty: `http://mhdg-rg-<deployment>-single` (stack output `IamServerId`) |
 | `SsoMetadataParameter` | `mh.3a.bootstrap.sso.providers.identitycenter.metadata` | the SSM parameter's value |
 | `SsoDisplayName`, `SsoAllowedDomains` | `...identitycenter.display-name`, `.allowed-domains` | |
@@ -308,6 +308,37 @@ the management, user and Processor APIs, the sign-in page `{"providers":[],"pass
 bootstrapped), an IAM request for a non-STS host 401 `MH-AWS-IAM`, no credential 401. Still open for the acceptance: a
 request signed with a mapped role (`ProcessorRoleArn`/`AdminRoleArn`) and a person's sign-in through the access
 portal - a deployment with `stackParameters`.
+
+**The signed-role check: `aws-check-mh-single-iam-1.0`** (`source-codes/`; step `iam-check` of
+`mh.asset.aws-deploy-step`). On a running `-single` stack of 13: GET `http://<task public IP>:8080` + meta
+`iam-check-path` (`/rest/v1/dispatcher/iam/mappings`) twice - without a credential (expected 401) and with
+`Authorization: MH-AWS-IAM <base64 JSON>` of an STS `GetCallerIdentity` signed with the step's session, the deploy
+role, `X-MH-Server-ID` = stack output `IamServerId` among the signed headers (expected 200) - the request MH's Processor
+builds (`IamDispatcherCredentialProvider`), here with botocore's SigV4. The deploy role must be mapped: deploy with
+`stackParameters = {"AdminRoleArn": "<deployRoleArn>"}` (company 1, `ROLE_MAIN_ADMIN` - the mapping path is the IAM
+management API). Inputs: `region`, `deployment`, `deployRoleArn`, `cfnServiceRoleArn`, `production?`; changes nothing in
+the account; synthetic signs and sends nothing (an accepted request makes MH record the role's external account). A
+test rebuilds the SigV4 signature from the JSON as the Dispatcher forwards it (Host set by its HTTP client) and
+compares it with the header's.
+
+**Signed-role acceptance on AWS - passed (2026-12-17).** Redeploy with `stackParameters = {"AdminRoleArn":
+"arn:aws:iam::100249572723:role/mh-deploy"}` (EC #16372; its first attempt rolled back on the `roles[]` gap below, the
+flow's retry deployed the fixed template): UPDATE_COMPLETE, new task 54.215.59.237, `/test-index` 200. Then EC #16373
+(`aws-check-mh-single-iam-1.0`, production; synthetic EC #16371 before it): as
+`assumed-role/mh-deploy/mh-deploy-iam-check`, GET `/rest/v1/dispatcher/iam/mappings` unsigned 401, signed 200 with
+`[{"id":1,"roleArn":"arn:aws:iam::100249572723:role/mh-deploy","companyUniqueId":1,"roles":"ROLE_MAIN_ADMIN"}]` - the
+bootstrapped mapping, read through the API it authorizes. The 11 checks against the new task: 11 of 11. ⚠️ On this dev
+stack the deploy role is MH's management admin; a deployment for anybody else maps its own admin role instead.
+
+**No gap in `roles[]` (fixed 2026-12-17, doc-processing-angular 81ef5e3dc).** `AdminRoleArn` alone used to set
+`roles[1]` with no `roles[0]`; Spring doesn't bind a list with a gap, so the Dispatcher failed at startup ('Failed to
+bind properties under mh.3a.bootstrap.iam.roles') and the stack update rolled back (EC #16372). Now `AdminRoleArn` takes
+`roles[0]` when `ProcessorRoleArn` is empty; checked by starting the AWS jar with each form.
+
+**Identity Center stays off on this account (decision 2026-12-17).** An organization instance - the one a customer
+managed SAML 2.0 application needs - requires an AWS Organization, and creating one upgrades a free-tier account to the
+paid plan and ends its free-tier credits at once (AWS's enable page). The account stays on the free tier until it has
+AWS credits; the person's sign-in through the access portal waits until then.
 
 **Open for the first deployment.**
 - `SpringProfiles` defaults to `dispatcher,postgresql,disable-check-frontend,internal-lm` (also in 12 since
