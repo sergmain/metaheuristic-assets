@@ -300,6 +300,15 @@ access portal and lands in the UI signed in. Locally (H2, 2026-12-15) the AWS ja
 answered `/test-index`, refused Basic (401) and an IAM request for a non-STS host (401), and wrote the bootstrap and
 refusal events as JSON lines.
 
+**First deployment on AWS (2026-12-17, EC #16369, production, no `stackParameters`):** upload-jar 06:39-06:41 (local
+time), deploy-stack 06:41-06:53 - `mhdg-rg-dev-single` CREATE_COMPLETE, no stopped tasks - check 200 from
+`http://52.53.7.81:8080/test-index` at the first attempt. The synthetic run before it (EC #16368) was clean. The same
+11 checks as locally, run from the deploying box against the task's address, passed 11 of 11: Basic refused (401) on
+the management, user and Processor APIs, the sign-in page `{"providers":[],"passwordSignIn":false}` (nothing
+bootstrapped), an IAM request for a non-STS host 401 `MH-AWS-IAM`, no credential 401. Still open for the acceptance: a
+request signed with a mapped role (`ProcessorRoleArn`/`AdminRoleArn`) and a person's sign-in through the access
+portal - a deployment with `stackParameters`.
+
 **Open for the first deployment.**
 - `SpringProfiles` defaults to `dispatcher,postgresql,disable-check-frontend,internal-lm` (also in 12 since
   2026-12-17): MH's `LicenseSource` bean exists only under `internal-lm` or `aws-lm`, and without either the Dispatcher
