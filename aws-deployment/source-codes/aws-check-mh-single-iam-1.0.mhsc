@@ -1,0 +1,60 @@
+// DSL for .mhsc/.mhscp is described in /mnt/shared/metaheuristic.wiki/p/source-code-dsl.md
+//
+// Checks MH's IAM machine authentication on a running single deployment of 13-mh-single-aws-3a.yaml (stack
+// mhdg-rg-<deployment>-single, deployed by aws-deploy-mh-single-1.3): GET http://<task public IP>:8080 + iam-check-path
+// without a credential must answer 401, and signed with the deploy role (Authorization: MH-AWS-IAM <STS
+// GetCallerIdentity signed with X-MH-Server-ID = the stack output IamServerId>) must answer 200. The deploy role must be
+// mapped in MH - stack parameter AdminRoleArn = deployRoleArn (company 1, ROLE_MAIN_ADMIN), as iam-check-path is the
+// IAM management API.
+//
+// Runs as the deploy role (deployRoleArn), assumed with the Vault entry AWS_DEPLOY_AUTH; changes nothing in the
+// account. Mode is the production input (DAHF): exactly true -> the two requests are sent (an accepted one makes MH
+// record the role's external account); anything else -> synthetic: the request is signed, nothing is sent.
+//
+// Launch with mh_create_exec_context_with_variables: region, deployment, deployRoleArn, cfnServiceRoleArn, production.
+
+source "aws-check-mh-single-iam-1.0" {
+
+    variables {
+        <- region
+        <- deployment
+        <- deployRoleArn
+        <- cfnServiceRoleArn
+        <- production?
+        -> iamCheckReport
+        -> iamCheckSummary
+    }
+
+    iam-check := mh.asset.aws-deploy-step_1.0 {
+        name "A request signed with the deploy role gets 200 from the Dispatcher, an unsigned one 401"
+        meta step = "iam-check",
+             stack = "single",
+             url-output = "CheckUrlTemplate",
+             ip-from-output = "TaskSecurityGroupId",
+             server-id-output = "IamServerId",
+             iam-check-path = "/rest/v1/dispatcher/iam/mappings",
+             variable-for-region = "region",
+             variable-for-deployment = "deployment",
+             variable-for-deploy-role-arn = "deployRoleArn",
+             variable-for-cfn-role-arn = "cfnServiceRoleArn",
+             variable-for-production = "production",
+             variable-for-report = "iamCheckReport"
+        <- region, deployment, deployRoleArn, cfnServiceRoleArn, production?
+        -> iamCheckReport: ext=".json"
+        timeout 600
+        cache off
+        tries 1
+    }
+
+    summary := mh.asset.aws-shutdown-summary_1.0 {
+        name "The step report as one text summary"
+        meta title = "AWS IAM check (MH single)",
+             report-variables = "iamCheckReport",
+             variable-for-summary = "iamCheckSummary"
+        <- iamCheckReport
+        -> iamCheckSummary: ext=".txt"
+        timeout 120
+        cache off
+        tries 1
+    }
+}

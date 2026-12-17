@@ -2,8 +2,8 @@ import pytest
 
 from botocore.exceptions import ClientError
 
-from aws_deploy import (EcsDiagnostics, deploy_parameters, step_deploy_stack, step_http_check, step_upload_artifact,
-                        template_source)
+from aws_deploy import (EcsDiagnostics, deploy_parameters, signed_caller_identity, step_deploy_stack, step_http_check,
+                        step_iam_check, step_upload_artifact, template_source)
 from cfn_stack import execute_change_set
 from fakes import FakeCloudFormation, FakeSession
 
@@ -304,3 +304,113 @@ class DiagSessionWithCf(DiagSession):
     def __init__(self, cf, ecs):
         super().__init__(ecs)
         self.clients['cloudformation'] = cf
+
+
+# ---------------------------------------------------------------------------------------------------
+# iam-check: MH's IAM machine authentication
+
+def decoded(value):
+    import base64
+    import json
+    return json.loads(base64.b64decode(value))
+
+
+def credentials():
+    from botocore.credentials import Credentials
+    return Credentials('AKIDEXAMPLE', 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY', 'session-token-example').get_frozen_credentials()
+
+
+def sigv4_of_forwarded(signed, secret):
+    """(the SigV4 signature STS computes for the request as MH's Dispatcher forwards it - the JSON's URL, headers and
+    body, plus the Host its HTTP client sets from the URL -, the signature in its Authorization header). Written here
+    from the SigV4 rules, not taken from botocore."""
+    import hashlib
+    import hmac
+    from urllib.parse import urlsplit
+    headers = {k.lower(): v[0] for k, v in signed['headers'].items()}
+    headers['host'] = urlsplit(signed['url']).netloc
+    auth = headers['authorization']
+    fields = dict(p.strip().split('=', 1) for p in auth[len('AWS4-HMAC-SHA256 '):].split(','))
+    names = fields['SignedHeaders'].split(';')
+    canonical = '\n'.join([signed['method'], urlsplit(signed['url']).path or '/', '',
+                           ''.join(n + ':' + ' '.join(headers[n].split()) + '\n' for n in names),
+                           fields['SignedHeaders'], hashlib.sha256(signed['body'].encode()).hexdigest()])
+    scope = fields['Credential'].split('/', 1)[1]
+    date_stamp, region, service, _ = scope.split('/')
+    to_sign = '\n'.join(['AWS4-HMAC-SHA256', headers['x-amz-date'], scope, hashlib.sha256(canonical.encode()).hexdigest()])
+    key = ('AWS4' + secret).encode()
+    for part in (date_stamp, region, service, 'aws4_request'):
+        key = hmac.new(key, part.encode(), hashlib.sha256).digest()
+    return hmac.new(key, to_sign.encode(), hashlib.sha256).hexdigest(), fields['Signature']
+
+
+def test_the_signed_caller_identity_is_the_request_mh_expects():
+    signed = decoded(signed_caller_identity(credentials(), 'us-west-1', 'http://mhdg-rg-dev-single'))
+    assert signed['method'] == 'POST' and signed['url'] == 'https://sts.us-west-1.amazonaws.com/'
+    assert signed['body'] == 'Action=GetCallerIdentity&Version=2011-06-15'
+    headers = {k.lower(): v for k, v in signed['headers'].items()}
+    assert headers['x-mh-server-id'] == ['http://mhdg-rg-dev-single']
+    assert headers['x-amz-security-token'] == ['session-token-example'] and len(headers['x-amz-date']) == 1
+    auth = headers['authorization'][0]
+    assert auth.startswith('AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/') and '/us-west-1/sts/aws4_request' in auth
+    signed_headers = auth.split('SignedHeaders=')[1].split(',')[0].split(';')
+    assert 'x-mh-server-id' in signed_headers and 'host' in signed_headers
+
+
+def test_the_signature_holds_for_the_request_as_the_dispatcher_forwards_it():
+    signed = decoded(signed_caller_identity(credentials(), 'us-west-1', 'http://mhdg-rg-dev-single'))
+    expected, actual = sigv4_of_forwarded(signed, 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY')
+    assert expected == actual
+
+
+class IamSession:
+    region_name = 'us-west-1'
+
+    def get_credentials(self):
+        from botocore.credentials import Credentials
+        return Credentials('AKIDEXAMPLE', 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY', 'session-token-example')
+
+
+IAM_OUTPUTS = {'CheckUrlTemplate': 'http://{ip}:8080/test-index', 'TaskSecurityGroupId': 'sg-1',
+               'IamServerId': 'http://mhdg-rg-dev-single'}
+
+
+def iam_ctx(outputs=None):
+    return ctx(stack='single', deployReport={'outputs': IAM_OUTPUTS if outputs is None else outputs},
+               urlOutput='CheckUrlTemplate', ipFromOutput='TaskSecurityGroupId', serverIdOutput='IamServerId',
+               iamPath='/rest/v1/dispatcher/iam/mappings')
+
+
+def test_iam_check_passes_when_the_signed_request_gets_200_and_the_unsigned_401():
+    calls = []
+
+    def get(url, authorization):
+        calls.append((url, authorization))
+        return (200, '[{"roleArn":"arn:aws:iam::1:role/mh-deploy"}]') if authorization else (401, 'MH-AWS-IAM')
+
+    report, code = step_iam_check(IamSession(), iam_ctx(), True, get=get, ips=lambda session, sg: ['198.51.100.9'])
+    assert code == 0 and report['result'].startswith('signed 200, unsigned 401')
+    assert [c[0] for c in calls] == ['http://198.51.100.9:8080/rest/v1/dispatcher/iam/mappings'] * 2
+    assert calls[0][1] is None and calls[1][1].startswith('MH-AWS-IAM ')
+    assert decoded(calls[1][1][len('MH-AWS-IAM '):])['headers']['X-MH-Server-ID'] == ['http://mhdg-rg-dev-single']
+
+
+def test_iam_check_fails_when_the_dispatcher_refuses_the_signed_request():
+    report, code = step_iam_check(IamSession(), iam_ctx(), True, get=lambda url, a: (401, 'MH-AWS-IAM'),
+                                  ips=lambda session, sg: ['198.51.100.9'])
+    assert code == 1 and report['result'].startswith('NOT AS EXPECTED - signed 401, unsigned 401')
+
+
+def test_a_synthetic_iam_check_signs_and_sends_nothing():
+    def get(url, authorization):
+        raise AssertionError('nothing is sent when synthetic')
+
+    report, code = step_iam_check(IamSession(), iam_ctx(), False, get=get, ips=lambda session, sg: ['198.51.100.9'])
+    assert code == 0 and report['result'].startswith('synthetic - signed GetCallerIdentity for http://mhdg-rg-dev-single')
+
+
+def test_iam_check_without_the_server_id_output_fails_in_production():
+    outputs = {k: v for k, v in IAM_OUTPUTS.items() if k != 'IamServerId'}
+    report, code = step_iam_check(IamSession(), iam_ctx(outputs), True, get=lambda url, a: (200, ''),
+                                  ips=lambda session, sg: ['198.51.100.9'])
+    assert code == 1 and report['result'] == 'skip - no stack output IamServerId (nothing deployed)'
