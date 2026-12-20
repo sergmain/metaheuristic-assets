@@ -28,11 +28,18 @@ def _title(name, report):
     return title
 
 
+def _list(report, key):
+    """report[key] when it is a list, else []. A failure report (on-failure = collect) carries none of its step's own
+    lists, and its 'deployment' is the deployment's name - in billing-sweep's own report it is the list of what bills."""
+    value = report.get(key)
+    return value if isinstance(value, list) else []
+
+
 def _details(report):
     lines = []
     step = report.get('step')
     if step == 'plan':
-        for s in report.get('stacks', []):
+        for s in _list(report, 'stacks'):
             lines.append('    ' + s['name'] + ': ' + str(s['status']) + ' -> ' + s['action'])
             for k in s.get('kept', []):
                 lines.append('        leaves ' + k['logicalId'] + ' (' + k['type'] + ', ' + k['policy'] + ')'
@@ -43,41 +50,42 @@ def _details(report):
                          + str(report['uiBucket']['objectVersions']) + ' object version(s)')
         if report.get('deletionProtection') is not None:
             lines.append('    database DeletionProtection: ' + report['deletionProtection'])
-    for line in report.get('changes') or []:
+    for line in _list(report, 'changes'):
         lines.append('    ' + line)
     for key, value in (report.get('outputs') or {}).items():
         lines.append('    ' + key + ' = ' + str(value))
-    for f in report.get('failures') or []:
+    for f in _list(report, 'failures'):
         lines.append('    FAILED ' + str(f.get('logicalId')) + ' ' + str(f.get('status')) + ': ' + str(f.get('reason')))
     if step == 'purge-leftovers':
-        for i in report.get('items', []):
+        for i in _list(report, 'items'):
             lines.append('    ' + str(i.get('stack')) + '/' + str(i.get('logicalId')) + ' (' + str(i.get('type')) + ' '
                          + str(i.get('physicalId')) + '): ' + str(i.get('result')))
     if step == 'billing-sweep':
-        for b in report.get('deployment', []):
+        for b in _list(report, 'deployment'):
             lines.append('    OF THE DEPLOYMENT, still billable: ' + b['type'] + ' ' + str(b['id']))
-        for b in report.get('other', []):
+        for b in _list(report, 'other'):
             lines.append('    still charging, not the deployment\'s: ' + b['type'] + ' ' + str(b['id'])
                          + (' (' + str(b['name']) + ')' if b.get('name') else ''))
-        for u in report.get('unreadable', []):
+        for u in _list(report, 'unreadable'):
             lines.append('    not readable: ' + u['what'] + ' (' + u['error'] + ')')
-        for d in report.get('cost') or []:
+        for d in _list(report, 'cost'):
             lines.append('    cost ' + d['date'] + ': ' + str(d['amount']) + ' ' + d['unit'])
     if step == 'verify':
-        for x in report.get('unresolved', []):
+        for x in _list(report, 'unresolved'):
             lines.append('    STILL THERE ' + x)
-        for x in report.get('billable', []):
+        for x in _list(report, 'billable'):
             lines.append('    STILL BILLABLE ' + x)
-        for s in report.get('stacks', []):
+        for s in _list(report, 'stacks'):
             for k in s.get('leftovers', []):
                 lines.append('    left behind ' + s['name'] + '/' + k['logicalId'] + ' (' + k['type'] + '): ' + k['state'])
             for x in s.get('unexpectedSkips', []):
                 lines.append('    UNEXPECTED DELETE_SKIPPED ' + s['name'] + '/' + x)
-        tagged = report.get('tagged') or {}
-        lines.append('    tagged resources: ' + str(len(tagged.get('kept', []))) + ' kept (storage), '
-                     + str(len(tagged.get('expected', []))) + ' expected leftover(s), '
-                     + str(len(tagged.get('unexpected', []))) + ' unexpected')
-        for u in tagged.get('unexpected', []):
+        tagged = report.get('tagged') if isinstance(report.get('tagged'), dict) else None
+        if tagged is not None:
+            lines.append('    tagged resources: ' + str(len(tagged.get('kept', []))) + ' kept (storage), '
+                         + str(len(tagged.get('expected', []))) + ' expected leftover(s), '
+                         + str(len(tagged.get('unexpected', []))) + ' unexpected')
+        for u in (tagged or {}).get('unexpected', []):
             lines.append('    UNEXPECTED ' + u['arn'] + ' (stack ' + str(u.get('stack')) + ', ' + str(u.get('logicalId'))
                          + ') - the tagging index can lag a deletion by minutes')
     return lines

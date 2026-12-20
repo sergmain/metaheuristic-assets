@@ -1,5 +1,6 @@
 import json
 
+from aws_shutdown import failure_report
 from aws_shutdown_summary import run, summarize
 from test_aws_shutdown import deployed_account, shut_down
 
@@ -59,6 +60,30 @@ def test_failed_steps_and_missing_reports_are_named_at_the_top():
     assert lines[3] == 'FAILED 1 of 8 step(s): delete-stack mhdg-rg-dev-service'
     assert lines[4] == 'NO REPORT: databaseStackReport'
     assert 'delete-stack mhdg-rg-dev-service: FAILED: ClientError: denied' in lines
+
+
+# every step of aws-shutdown-zero-spend-1.1 as (report variable, step, stack meta)
+ZERO_SPEND_STEPS = [('shutdownPlan', 'plan', None), ('uiBucketReport', 'empty-ui-bucket', None),
+                    ('singleStackReport', 'delete-stack', 'single'), ('uiStackReport', 'delete-stack', 'ui'),
+                    ('serviceStackReport', 'delete-stack', 'service'), ('dbProtectionReport', 'db-protection-off', None),
+                    ('databaseStackReport', 'delete-stack', 'database'), ('networkStackReport', 'delete-stack', 'network'),
+                    ('storageStackReport', 'delete-stack', 'storage'), ('purgeReport', 'purge-leftovers', None),
+                    ('sweepReport', 'billing-sweep', None), ('shutdownReport', 'verify', None)]
+
+
+def test_failure_reports_of_every_step_are_summarized_not_crashed():
+    # EC #16388 (2026-12-20): every step failed its AssumeRole; billing-sweep's failure report carries the deployment's
+    # name in 'deployment', where its own report carries a list - the summary iterated the name and crashed
+    named = []
+    for name, step, stack in ZERO_SPEND_STEPS:
+        report = failure_report(step, {'deployment': 'dev', 'stack': stack}, 'us-west-1', False,
+                                RuntimeError('AccessDenied on AssumeRole'))
+        named.append((name, dict(report, failed=True)))
+    lines = summarize(named, 'AWS shutdown - zero spend').splitlines()
+    assert lines[0] == 'AWS shutdown - zero spend - deployment dev, region us-west-1, mode synthetic'
+    assert lines[3].startswith('FAILED 12 of 12 step(s): plan, empty-ui-bucket, delete-stack mhdg-rg-dev-single, ')
+    assert 'billing-sweep: FAILED: RuntimeError: AccessDenied on AssumeRole' in lines
+    assert 'verify: FAILED: RuntimeError: AccessDenied on AssumeRole' in lines
 
 
 def _check_task(tmp_path, named):
