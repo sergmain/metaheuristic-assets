@@ -47,6 +47,22 @@ def test_prompt_for_puts_the_description_the_path_and_the_whole_file_into_the_pr
     assert 'mh_cc_store_result' in prompt
 
 
+def test_prompt_for_has_no_role_line_and_the_writing_rules_once_right_before_the_answer_contract(tmp_path):
+    source = tmp_path / 'Engine.java'
+    source.write_bytes(b'class Engine {}\n')
+
+    prompt, _ = fn.prompt_for(str(source), 'Requirements for Derby', 1000)
+
+    rules = ('Write the requirements by the INCOSE Guide to Writing Requirements; in particular:\n'
+             '- one requirement per statement, in "shall" form;\n'
+             '- no vague terms ("appropriate", "fast", "user-friendly");\n'
+             '- every quantity with its unit and its reference event (start, end, limit).\n')
+    assert 'You are' not in prompt
+    assert prompt.startswith('Project: Requirements for Derby\n')
+    assert prompt.count(rules) == 1
+    assert 'DOCUMENT>>>\n\n' + rules + '\nAnswer contract - follow it exactly:\n' in prompt
+
+
 def test_prompt_for_refuses_a_file_over_the_cap(tmp_path):
     source = tmp_path / 'Big.java'
     source.write_bytes(b'x' * 11)

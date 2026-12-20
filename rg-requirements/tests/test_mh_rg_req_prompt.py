@@ -6,6 +6,14 @@ import pytest
 
 import mh_rg_req_prompt as fn
 
+# how the requirements are written - the INCOSE Guide to Writing Requirements and its three rules, word for word
+WRITING_RULES = (
+    'Write the requirements by the INCOSE Guide to Writing Requirements; in particular:\n'
+    '- one requirement per statement, in "shall" form;\n'
+    '- no vague terms ("appropriate", "fast", "user-friendly");\n'
+    '- every quantity with its unit and its reference event (start, end, limit).\n'
+)
+
 
 def records(*pairs):
     return json.dumps([{'type': 'mh.asset.dir-batch-for-requirements.2', 'recKey': k, 'body': b} for k, b in pairs])
@@ -85,3 +93,13 @@ def test_compose_prompt_carries_the_description_the_document_and_the_contract():
     assert 'between 1 and' not in prompt
     assert '"name"' in prompt and '"content"' in prompt and '"rationale"' in prompt
     assert 'mh_cc_store_result (server mhcc)' in prompt
+
+
+def test_compose_prompt_has_no_role_line_and_the_writing_rules_once_right_before_the_answer_contract():
+    prompt = fn.compose_prompt('Requirements for Derby', 'C:\\derby\\BUILDING.html', '<h1>Building Derby</h1>')
+
+    assert 'You are' not in prompt
+    assert prompt.startswith('Project: Requirements for Derby\n')
+    assert prompt.count(WRITING_RULES) == 1
+    assert 'DOCUMENT>>>\n\n' + WRITING_RULES + '\nAnswer contract - follow it exactly:\n' in prompt
+    assert prompt.rstrip().endswith('Do not deliver it any other way.'), 'the answer contract stays last'
