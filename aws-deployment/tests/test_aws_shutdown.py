@@ -1,6 +1,7 @@
 import json
 
 import pytest
+from botocore.exceptions import ClientError
 
 from aws_credential import assume_role_session
 from aws_shutdown import classify_tag_hits, execute_step, run
@@ -239,3 +240,67 @@ def test_verify_without_its_plan_input_stops_before_aws(tmp_path):
     with pytest.raises(ValueError) as e:
         run(_task(tmp_path, dict(VALUES, plan=None), [{'step': 'verify'}]), bytearray(b'AKIA:secret'))
     assert 'plan' in str(e.value)
+
+
+# --- on-failure = collect (aws-shutdown-1.3, aws-shutdown-zero-spend-1.1) --------------------------------------------
+
+CREDENTIAL = b'AKIA:secret'
+PROD = dict(VALUES, production='true')
+
+
+def _report(tmp_path):
+    return json.loads((tmp_path / 'artifacts' / '100').read_text(encoding='utf-8'))
+
+
+def _busy_ui():
+    a = Account()
+    a.add_stack('mhdg-rg-dev-ui', status='UPDATE_IN_PROGRESS')
+    return a
+
+
+def _denied(*args):
+    raise ClientError({'Error': {'Code': 'AccessDenied', 'Message': 'not authorized to perform sts:AssumeRole'}},
+                      'AssumeRole')
+
+
+def test_without_on_failure_a_failed_step_exits_1_as_before(tmp_path):
+    a = _busy_ui()
+    task = _task(tmp_path, PROD, [{'step': 'delete-stack'}, {'stack': 'ui'}])
+    assert run(task, bytearray(CREDENTIAL), lambda *args: AccountSession(a)) == 1
+    assert 'failed' not in _report(tmp_path)
+
+
+def test_collect_records_a_failed_step_in_its_report_and_exits_0(tmp_path):
+    a = _busy_ui()
+    task = _task(tmp_path, PROD, [{'step': 'delete-stack'}, {'stack': 'ui'}, {'on-failure': 'collect'}])
+    assert run(task, bytearray(CREDENTIAL), lambda *args: AccountSession(a)) == 0
+    report = _report(tmp_path)
+    assert report['failed'] is True and report['result'] == 'stop - the stack is UPDATE_IN_PROGRESS'
+    assert a.writes == []
+
+
+def test_collect_records_an_error_raised_while_the_step_runs(tmp_path):
+    task = _task(tmp_path, VALUES, [{'step': 'delete-stack'}, {'stack': 'single'}, {'on-failure': 'collect'}])
+    assert run(task, bytearray(CREDENTIAL), _denied) == 0
+    report = _report(tmp_path)
+    assert report['failed'] is True and report['stack'] == 'mhdg-rg-dev-single' and report['mode'] == 'synthetic'
+    assert report['result'].startswith('FAILED: ClientError: An error occurred (AccessDenied)')
+
+
+def test_without_on_failure_an_error_raised_while_the_step_runs_propagates(tmp_path):
+    with pytest.raises(ClientError):
+        run(_task(tmp_path, VALUES, [{'step': 'plan'}]), bytearray(CREDENTIAL), _denied)
+
+
+def test_collect_turns_a_failed_plan_input_into_a_failed_report_not_a_stop(tmp_path):
+    failed_plan = json.dumps({'step': 'plan', 'failed': True, 'result': 'FAILED: ClientError: denied'})
+    task = _task(tmp_path, dict(VALUES, plan=failed_plan), [{'step': 'verify'}, {'on-failure': 'collect'}])
+    assert run(task, bytearray(CREDENTIAL), lambda *args: AccountSession(Account())) == 0
+    report = _report(tmp_path)
+    assert report['failed'] is True and "the plan step's report" in report['result']
+
+
+def test_on_failure_is_collect_or_absent(tmp_path):
+    with pytest.raises(ValueError) as e:
+        run(_task(tmp_path, VALUES, [{'step': 'plan'}, {'on-failure': 'ignore'}]), bytearray(CREDENTIAL))
+    assert 'on-failure' in str(e.value)

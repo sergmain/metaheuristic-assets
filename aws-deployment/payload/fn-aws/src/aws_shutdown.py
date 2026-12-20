@@ -20,6 +20,14 @@
 # (DAHF): exactly true -> the account is changed; anything else -> synthetic: every step reads and reports what it
 # would do.
 #
+# Process meta on-failure = "collect" (2026-12-20, aws-shutdown-1.3 / aws-shutdown-zero-spend-1.1): a failure of the
+# step - the step's own verdict, or an error raised while it runs (AWS refused, expired credentials, a plan input that
+# is a failed plan step's report) - is written into the step's report as failed: true and the Function exits 0, so the
+# flow goes on and every later step still stops what it can; the flow's last step (aws-shutdown-summary with
+# check = "failed") fails the ExecContext once every step has run. Without the meta a failure exits 1 as before - MH
+# keeps no output of a Task in ERROR (the report is lost with it) and SKIPs every step after it. A SourceCode defect
+# found before the step starts (a missing meta, input, output or credential) exits 1 either way.
+#
 # Credentials: the Vault entry (AWS_DEPLOY_AUTH) is the access key of the IAM user mh-deployer, whose only right is to
 # assume the deploy role. Each Task assumes that role for SESSION_SECONDS and passes the CloudFormation service role
 # as RoleARN on every stack write - the deploy role allows stack writes only with it.
@@ -56,6 +64,8 @@ DEPLOYMENT_NAME = re.compile(r'[a-z0-9][a-z0-9-]{0,30}')
 GLOBAL_TAG_REGION = 'us-east-1'
 ABSENT_CODES = {'404', 'NoSuchBucket', 'NotFoundException', 'ResourceNotFoundException', 'DBClusterNotFoundFault'}
 ZERO_SPEND = 'zero-spend'
+# process meta on-failure: record a failure in the report and exit 0 - see the header
+ON_FAILURE_COLLECT = 'collect'
 # the minimum AWS allows; a key pending deletion is not charged
 KMS_PENDING_DAYS = 7
 COST_DAYS = 7
@@ -777,7 +787,21 @@ def check_deployment(deployment):
 # ---------------------------------------------------------------------------------------------------
 # THE BOUNDARY
 
-def run(task, credential):
+def deploy_role_session(credential, region, deploy_role, step):
+    """The deploy role's session, assumed with the Vault credential - the only way run() reaches AWS."""
+    return assume_role_session(credential_session(credential, region), deploy_role, 'mh-shutdown-' + step, SESSION_SECONDS)
+
+
+def failure_report(step, ctx, region, production, error):
+    """The report of a step that raised - written instead of the step's own report when on-failure = collect."""
+    report = {'step': step, 'mode': 'production' if production else 'synthetic', 'deployment': ctx['deployment'],
+              'region': region, 'result': 'FAILED: ' + type(error).__name__ + ': ' + str(error)}
+    if ctx.get('stack'):
+        report['stack'] = stack_name(ctx['deployment'], ctx['stack'])
+    return report
+
+
+def run(task, credential, make_session=None):
     metas = task.get('metas') or []
     step = require_meta(metas, 'step')
 
@@ -795,6 +819,10 @@ def run(task, credential):
     scope = meta_value(metas, 'scope')
     if scope not in (None, ZERO_SPEND):
         raise ValueError("meta 'scope' must be absent or " + ZERO_SPEND + ', not ' + repr(scope))
+    collect = meta_value(metas, 'on-failure')
+    if collect not in (None, ON_FAILURE_COLLECT):
+        raise ValueError("meta 'on-failure' must be absent or " + ON_FAILURE_COLLECT + ', not ' + repr(collect))
+    collect = collect == ON_FAILURE_COLLECT
     plan = json.loads(required('plan')) if step in ('verify', 'purge-leftovers') else None
 
     def optional_json(role):
@@ -808,12 +836,21 @@ def run(task, credential):
         raise ValueError('no credential was handed over: the Function descriptor must declare the Vault entry as '
                          'api.keyCode, but the params file carries no secretPort / checkCode')
 
-    base = credential_session(credential, region)
-    session = assume_role_session(base, deploy_role, 'mh-shutdown-' + step, SESSION_SECONDS)
     ctx = {'deployment': deployment, 'cfnRoleArn': cfn_role, 'stack': meta_value(metas, 'stack'), 'plan': plan,
            'zeroSpend': scope == ZERO_SPEND, 'purge': optional_json('purge'), 'sweep': optional_json('sweep'),
            'log': print}
-    report, code = execute_step(step, session, ctx, production)
+    try:
+        session = (make_session or deploy_role_session)(credential, region, deploy_role, step)
+        report, code = execute_step(step, session, ctx, production)
+    except (ValueError, RuntimeError, OSError, ClientError, BotoCoreError) as e:
+        if not collect:
+            raise
+        print('FAILED: ' + type(e).__name__ + ': ' + str(e))
+        report, code = failure_report(step, ctx, region, production, e), 1
+    if code != 0 and collect:
+        report['failed'] = True
+        print('on-failure = collect: the failure is in the report, the flow goes on - its last step fails the run')
+        code = 0
     write_text(report_target, json.dumps(report, indent=2, ensure_ascii=False, default=str))
     return code
 

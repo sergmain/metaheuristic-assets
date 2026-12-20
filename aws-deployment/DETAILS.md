@@ -91,7 +91,10 @@ step's JSON report into the text Variable `shutdownSummary`.
 write - the deploy role allows stack writes only with it.
 
 A stack in `DELETE_FAILED` is deleted once more; a stack busy with anything else (`*_IN_PROGRESS` other than a
-deletion) stops the step. A failing step ends the run before the summary - its own report is still in its output.
+deletion) stops the step. In 1.0 - 1.2 a failing step ends the run: every step after it is SKIPPED, the summary
+included, and the failing step's own report is lost with it - MH keeps no output of a Task in ERROR (zero-spend EC
+#16386, 2026-12-20: purge-leftovers wrote its report and exited 1, `purgeReport` stayed empty). aws-shutdown-1.3 runs
+every step anyway - see B3.
 
 ## B2. aws-shutdown-zero-spend-1.0 (`source-codes/`) - zero spend (plan 073)
 
@@ -123,6 +126,20 @@ scheduling are limited to resources tagged `Application=MHDG-RG` - the clusters 
 snapshots (`CopyTagsToSnapshot: true`).
 
 Cost Explorer bills each GetCostAndUsage request (one per run), and its numbers lag by about a day - a trend, not proof.
+
+## B3. aws-shutdown-1.3 and aws-shutdown-zero-spend-1.1 (`source-codes/`) - a failed step doesn't stop the flow
+
+The same steps as aws-shutdown-1.2 (B) and aws-shutdown-zero-spend-1.0 (B2). Every step process has meta
+`on-failure = "collect"`: the step's failure - its own verdict, or an error raised while it runs (AWS refused, expired
+credentials, a plan input that is a failed plan step's report) - goes into its report as `failed: true` and the
+Function exits 0, so every later step still stops what it can and the summary is written. The summary names the
+failed steps and the steps with no report at the top. The last process, `outcome`
+(`mh.asset.aws-shutdown-summary_1.0` with meta `check = "failed"`, output `shutdownOutcome`), fails the ExecContext
+(exit 1) only then, when any step failed or left no report; otherwise it writes one OK line. A SourceCode defect found
+before a step starts (a missing meta, input, output or credential) still fails that step at once.
+
+Both Functions are git `HEAD`-sourced, so `on-failure` and `check` are opt-in metas: the 1.0 - 1.2 flows keep their
+behavior.
 
 ## C. aws-deploy-mh-single-1.2 (`source-codes/`)
 

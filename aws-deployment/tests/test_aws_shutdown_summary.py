@@ -44,3 +44,47 @@ def test_run_reads_the_named_inputs_and_writes_the_text_output(tmp_path):
     assert run(task) == 0
     text = (tmp_path / 'artifacts' / '200').read_text(encoding='utf-8')
     assert text.startswith('AWS shutdown - deployment dev, region us-west-1, mode synthetic')
+
+
+# --- failed steps (on-failure = collect) and check = failed ----------------------------------------------------------
+
+def with_a_failed_and_a_missing_step(named):
+    named[3] = (named[3][0], dict(named[3][1], failed=True, result='FAILED: ClientError: denied'))
+    named[5] = (named[5][0], None)
+    return named
+
+
+def test_failed_steps_and_missing_reports_are_named_at_the_top():
+    lines = summarize(with_a_failed_and_a_missing_step(reports_of_a_run(production=False))).splitlines()
+    assert lines[3] == 'FAILED 1 of 8 step(s): delete-stack mhdg-rg-dev-service'
+    assert lines[4] == 'NO REPORT: databaseStackReport'
+    assert 'delete-stack mhdg-rg-dev-service: FAILED: ClientError: denied' in lines
+
+
+def _check_task(tmp_path, named):
+    inputs = []
+    for i, (name, report) in enumerate(named, start=1):
+        if report is not None:
+            path = tmp_path / 'variable' / str(i)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(report), encoding='utf-8')
+        inputs.append({'id': i, 'name': name, 'dataType': 'variable', 'empty': report is None})
+    return {'workingPath': str(tmp_path),
+            'metas': [{'report-variables': ', '.join(NAMES)}, {'check': 'failed'},
+                      {'variable-for-outcome': 'shutdownOutcome'}],
+            'inputs': inputs, 'outputs': [{'id': 300, 'name': 'shutdownOutcome'}]}
+
+
+def test_check_failed_passes_a_run_where_every_step_reported_success(tmp_path):
+    assert run(_check_task(tmp_path, reports_of_a_run(production=True))) == 0
+    outcome = (tmp_path / 'artifacts' / '300').read_text(encoding='utf-8')
+    assert outcome.startswith('OK - every one of the 8 step(s) left a report and none failed')
+
+
+def test_check_failed_fails_the_run_when_a_step_failed_or_left_no_report(tmp_path, capsys):
+    task = _check_task(tmp_path, with_a_failed_and_a_missing_step(reports_of_a_run(production=True)))
+    assert run(task) == 1
+    out = capsys.readouterr().out
+    assert 'FAILED 1 of 8 step(s): delete-stack mhdg-rg-dev-service' in out
+    assert 'NO REPORT: databaseStackReport' in out
+    assert not (tmp_path / 'artifacts' / '300').exists()
