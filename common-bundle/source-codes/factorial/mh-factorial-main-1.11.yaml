@@ -1,7 +1,7 @@
 version: 3
 source:
   strictNaming: true
-  uid: mh-factorial-main-1.8
+  uid: mh-factorial-main-1.11
   variables:
     globals:
       - mh_int_0
@@ -21,4 +21,4 @@ source:
         - name: resultOutput
           ext: .txt
       metas:
-        - source-code-uid: mh-factorial-recursion-1.17
+        - source-code-uid: mh-factorial-recursion-1.20

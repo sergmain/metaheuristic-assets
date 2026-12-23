@@ -57,6 +57,8 @@ def get_var_as_int(var_name):
     return int(data)
 
 def start_execution():
+    # get_var_as_int() reads the task's params from this module
+    global params
     cwd = os.getcwd()
     artifact_path = os.path.join(cwd, 'artifacts')
     sys.stdout = Logger(artifact_path)
