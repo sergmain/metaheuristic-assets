@@ -37,6 +37,16 @@ DEFAULT_MAX_FILE_BYTES = 300_000
 STORE_SERVER = 'mhcc'
 STORE_TOOL = 'mh_cc_store_result'
 
+# The prompt names no role for CC - a persona adds no knowledge or ability. It says instead how the requirements are
+# written: by the INCOSE Guide to Writing Requirements, with the rules that matter here. These lines go right before the
+# answer contract, which stays the prompt's last part.
+WRITING_RULES = (
+    'Write the requirements by the INCOSE Guide to Writing Requirements; in particular:\n'
+    '- one requirement per statement, in "shall" form;\n'
+    '- no vague terms ("appropriate", "fast", "user-friendly");\n'
+    '- every quantity with its unit and its reference event (start, end, limit).\n'
+)
+
 
 def first_path(records_json):
     """The absolute path on the first line of the first record's body."""
@@ -85,9 +95,9 @@ def read_capped(path, max_bytes):
 
 
 def compose_prompt(description, path, content):
-    """The whole prompt: what the requirements are for, the document, and the answer contract."""
+    """The whole prompt: what the requirements are for, the document, how the requirements are written, and the answer
+    contract."""
     return (
-        'You are a requirements engineer.\n'
         'Project: ' + description.strip() + '\n'
         '\n'
         'Read the source document below and derive the requirements it states or implies for this project.\n'
@@ -97,6 +107,8 @@ def compose_prompt(description, path, content):
         + content + ('' if content.endswith('\n') else '\n')
         + 'DOCUMENT>>>\n'
         '\n'
+        + WRITING_RULES
+        + '\n'
         'Answer contract - follow it exactly:\n'
         '1. Produce at least one requirement.\n'
         '2. The answer is ONE JSON array and nothing else. Each element is an object with exactly these keys:\n'
